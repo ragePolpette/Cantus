@@ -2,13 +2,13 @@
 
 The full description of what Cantus reads and does. The short introduction, the limits and the install steps are in the [README](../README.md).
 
-*Formerly ArchFlow. A project mapped with ArchFlow keeps its map: the first `cantus` command moves `.archflow/` to `.cantus/` (and the matching `.gitignore` lines), and `cantus notes` / `cantus agents` replace what ArchFlow generated.*
+*Formerly ArchFlow. A project mapped with ArchFlow keeps its map: the first `cantus` command moves `.archflow/` to `.cantus/` (and the matching `.gitignore` lines). `cantus notes` retires generated project instructions and `cantus agents` refreshes the subagents.*
 
 ## What it's good at
 
 - **Front end to backend.** It links each `fetch`/ajax call to the C# method that serves it, and shows both sides in the briefings.
-- **Breaking changes.** After an edit, it warns when an export (or a global) other blocks use was removed or changed, with the call sites to update.
-- **Per-block notes.** Each block's knowledge reaches the agent when it works there, instead of living in one big `CLAUDE.md`.
+- **Breaking changes.** After an edit, it warns when an export (or a global) other blocks use was removed or changed. Ask `review_changes` for call sites.
+- **On-demand call graphs.** The `call_tree` tool follows callers and callees transitively, with file and line evidence.
 
 ## What it reads
 
@@ -40,7 +40,6 @@ cantus view --svg [--base main] # a still picture, .cantus/map.svg: for a README
 cantus diff main          # what this branch changes in the map: for a pull request
 cantus mermaid --markdown # the block graph as a Mermaid flowchart, for a pull request or a README
 cantus refine             # optional: Claude Code describes the blocks and adds a few notes (reads only)
-cantus notes              # per-block notes for coding agents (AGENTS.md in each block folder)
 cantus reroot --from webroot   # move the map of a subfolder up to this root (shows first; --write saves)
 cantus context src-orders # the briefing for working on one block (about 14k tokens at most; --full for all of it, with the neighbors' files whole)
 cantus impact src-orders  # what a change there can reach: who uses it, directly and through others
@@ -58,7 +57,7 @@ Cantus keeps a small log of how it is used, to show where the briefings help and
 
 - **Tools**: calls, failures, average tokens answered.
 - **Blocks**: briefings given (average and largest size, how many were cut down to fit), edits, edits outside the agent's own block, notes left, edits that left a broken reference.
-- **Files a specialist opened outside its block**: what the briefing did not give it. Three or more times is the signal that the file should be in the block's briefing, its `AGENTS.md` or a context file.
+- **Files a specialist opened outside its block**: what the briefing did not give it. Three or more times is the signal that the file should be in the block's briefing or its assigned domain documentation.
 - **Tasks run by Cantus** (`cantus task`, `cantus plan run`): real tokens and cost, from `.cantus/runs`.
 
 The live map shows the same in the **Statistics** tab (7, 30 or 90 days): first "Where to add context" (the advice, worded in the map's language), then the blocks, the files opened outside their block, the searches that found nothing, the tools and the tasks. A block's name opens it on the map. `GET /api/stats?days=n` gives the data.
@@ -194,6 +193,7 @@ Measured: a toy project with seeded defects, Sonnet, about $0.24 and four sensib
 | `block_context` | briefing for one block (by id or by any file inside it: a path relative to the map's root, from the git root when the map is a subfolder, or absolute; a file that is not in the project is an error, not the root block), a saved group, or a list of blocks: API it uses, other blocks, callers of its exports, the tests that go with it, findings. Of the blocks it uses it shows the declarations of the files it imports and says how many other exports there are (past ~4k tokens of those files, instead of the files it gives the exports the block uses, each with its `file:line`, signature and comment without examples, and the types their signatures name; `neighbor_files` asks for the files whole) (`find_api` with the block lists them; `full_neighbors` lists their names too). Kept under ~14k tokens (Claude Code refuses tool answers past 25k tokens, and its count runs higher than our estimate of a quarter of the characters): for a large block the neighbors' API shrinks to the signatures used and long lists end with "… N more" and the tool that lists the rest |
 | `find_api` | search every block's exports before writing a helper (or one block's, with `block`; without a query, it lists that block's API); says whether the calling block already depends on the owner. Ranking: a word in the name of the type or function counts most (also with another ending, "fattura"/"fatture"), then a member named in its declaration, then the doc comment, then the rest of the declaration and the path; accents are ignored, and results that cover more words of the query come first. Each result ends with `(matched: …)`, the words found and where |
 | `callers` | where an export is used: file, line, code. Takes `Type.member` too (a method or property: its uses are found by name in the files that use the type, marked "by name only"); a bare member name is resolved to its type when only one has it. A name that is not an export says so, instead of answering "no callers". Call sites are grouped by calling file (`file:12, 40`), and those in test files are one summary line (`include_tests` lists them). Callers inside the same block are not listed when the map is saved, and the answer says how many were left out (`include_same_block` lists them); when the blocks are inferred from folders (no map saved) they are listed, because a block can then be half the project. The hooks and `review_changes` follow the same rule. Check it before changing a signature |
+| `call_tree` | transitive callers and callees for a JS/TS callable, or transitive indexed references between files in any analyzed language |
 | `trace` | the chain behind a route (`/api/orders`, `POST /Servizio/Azione`), a handler (`OrdersController.Get` or the method name) or a page (`ordine.aspx`): the HTTP calls that reach it with file:line and the pages loading their script, the C# code using the handler's class; for a page, its scripts and the endpoints they call. Without a block's whole briefing |
 | `impact` | what a change in a block (or the block of a file) can reach: the blocks that use it directly, with the names and call sites, and the ones that use it through others: listed with the chain when they are few, otherwise counted by the block they pass through (`full` lists each one). The same as `cantus impact` |
 | `diff` | what a branch changes in the map, for a pull request: blocks, arrows between them, new problems, exports changed, moved or removed that other blocks still use, endpoints. Same as `cantus diff` |
@@ -202,7 +202,7 @@ Measured: a toy project with seeded defects, Sonnet, about $0.24 and four sensib
 | `update_map` | bring the map up to date with the code, keeping your names and descriptions |
 | `open_map` | address of the live map in the browser |
 | `save_group` / `delete_group` | keep a set of blocks as a named working scope |
-| `update_notes` | refresh the generated section of the per-block notes |
+| `update_notes` | remove legacy Cantus-generated project instruction sections |
 | `assign_doc` / `unassign_doc` | give agents a team document for some blocks or groups, or for everyone (optionally creating it from a template) |
 | `sketch_map` | add layers, planned blocks and arrows to the map (a new project, or more of an existing one); blocks on the map are kept |
 | `apply_design` | start a new TypeScript project from a design the agent produced: map plus one `index.ts` contract per block (other languages: `sketch_map`) |
@@ -243,8 +243,8 @@ args = ["/path/to/cantus/dist/cli.js", "mcp"]
 The repository is also a Claude Code plugin marketplace. The plugin adds the MCP server, a skill, and hooks:
 
 - **at session start**, a short map of the project and the rule for who does the work: a task that touches more than one block goes to the blocks' specialists (even a piece of one line), one inside a single block the main agent may do itself;
-- **before an edit**, which block the file belongs to (and a note when a block specialist touches another block's file), which other blocks call its exports, and which files usually change together with it in the git history. The same note for the same file is shown once per session (again if its text changes), so a run of edits to one file does not repeat it;
-- **after an edit**, a warning when an export other blocks use was removed or changed, with the call sites to update, and when a new export has the same name as one in another block;
+- **before an edit**, which block the file belongs to (and a note when a block specialist touches another block's file), a pointer to the tools for indexed references, and which files usually change together with it in the git history. The same note for the same file is shown once per session (again if its text changes), so a run of edits to one file does not repeat it;
+- **after an edit**, a warning when an export other blocks use was removed or changed, a pointer to `review_changes` for locations, and a warning when a new export has the same name as one in another block;
 - **around each edit**, when the live map is open, a note to it so it can mark which lines the agent wrote (the map reads the file itself; the URL and token are in `.cantus/cache/serve.json`, and, per server, in `.cantus/cache/serve/<pid>.json`: with two sessions in the folder the hooks of each find the server started under the same session, readable by you only).
 
 Changing anything under `plugin/` means raising `version` in `plugin/.claude-plugin/plugin.json`: `claude plugin update` compares versions, and with the same one it keeps the installed copy (and its old `hooks.json`). `tests/plugin-version.test.mjs` fails when the files change with the version unchanged, and says what to add to `tests/plugin-versions.json`. After updating the repository: `git pull`, `npm run build`, `claude plugin update cantus`, then restart the session.
@@ -261,7 +261,7 @@ Your own MCP servers (database, CI, repository host…) reach the specialists to
 npm install -g github:ragePolpette/Cantus     # the plugin runs the `cantus` command
 claude plugin marketplace add ragePolpette/Cantus
 claude plugin install cantus@cantus
-cd your-project && cantus analyze --write && cantus notes && cantus agents
+cd your-project && cantus analyze --write && cantus agents
 ```
 
 ## Groups of blocks
@@ -293,37 +293,31 @@ cantus doc remove docs/payments-spec.md --block src-checkout
 
 **Domain notes.** The lead of a prepared worktree is asked (its task file, "When you are done") to add, before it commits, at most three lines per block or group that has something peculiar to `.cantus/domain/<id>.md`, registered with `assign_doc` so the map's documents are the index (the folder is one Claude Code does not read on its own). The briefing of that block or group carries it under "Notes for this block", whole up to `agent.docInlineTokens` and otherwise as a pointer. A verification gets the diff of those notes after the code diff (the map's folder is otherwise left out of the changes) and is told to check them and the work against their `Invariants`. Nothing generates or enforces them. **By hand:** write the file yourself and assign it as any document (the map's Documents panel, which offers `.cantus/domain/*.md`, the only dot-folder it lists; `cantus doc add .cantus/domain/<id>.md --block <id>`; or `assign_doc`). Taking it off a block (`doc remove`, `unassign_doc`) leaves the file.
 
-A briefing (`block_context`, `cantus context`, the prompt of a task) puts the common documents first, then those assigned to its blocks or group, then the code's context. Documents up to ~3k tokens are included whole (`agent.docInlineTokens` in the map changes it); longer ones are listed for the agent to open. Each block's `AGENTS.md` and its `block-<id>` subagent name its documents, so they are found without the MCP server too. Documents live in the map (`"docs"` in `.cantus/model.json`). A missing file, or a document assigned to a block or group that no longer exists, is reported as `stale-doc`. Over MCP, `assign_doc` (optionally creating the file) and `unassign_doc` manage them. In the live map, a block's or group's panel lists its documents (with the common ones) and assigns an existing `.md`, creates one from the template, or removes it; clicking a document opens it in an editor; the main panel lists every document with its common flag. Cards show how many documents a block has.
+A briefing (`block_context`, `cantus context`, the prompt of a task) puts the common documents first, then those assigned to its blocks or group, then the code's context. Documents up to ~3k tokens are included whole (`agent.docInlineTokens` in the map changes it); longer ones are listed for the agent to open. Each `block-<id>` subagent names its documents, so they are found without the MCP server too. Documents live in the map (`"docs"` in `.cantus/model.json`). A missing file, or a document assigned to a block or group that no longer exists, is reported as `stale-doc`. Over MCP, `assign_doc` (optionally creating the file) and `unassign_doc` manage them. In the live map, a block's or group's panel lists its documents (with the common ones) and assigns an existing `.md`, creates one from the template, or removes it; clicking a document opens it in an editor; the main panel lists every document with its common flag. Cards show how many documents a block has.
 
 For a task centered on one export, ask MCP for `symbol_context` with its `symbol` and, if several files export it, the defining `file`. The short result contains the definition, indexed references, named re-exports and related tests. Related tests can be inferred from file-level links. Expand with `block_context` for the wider scope.
 
-## Per-block notes instead of one huge CLAUDE.md
+## Call graphs on demand
 
-`cantus notes` writes a short, generated section into each block folder's `AGENTS.md` (or into its `CLAUDE.md` when the folder has one with text of its own), plus a pointer in the project root. When the project has a `CLAUDE.md` at its root, Claude Code ignores every `AGENTS.md`, so each block folder also gets a `CLAUDE.md` holding only `@AGENTS.md`: the notes live in one file and both Claude Code and Codex load them. `cantus notes` says which files it removed (an older run's generated-only `CLAUDE.md` becomes that import line). Claude Code and Codex load these files only when they work in that folder, so each block's knowledge reaches the agent when it is relevant:
+Call `call_tree` with `symbol` (for example `createOrder` or `Orders.save`) and `direction` (`callers`, `callees` or `both`). Use `file` and optionally `line` to choose between declarations. JavaScript and TypeScript results follow statically resolved calls and constructors inside the analyzed files, including private-to-file functions and calls inside the same file. Dynamic dispatch, external calls and unsupported syntax can leave gaps.
 
-```
-# Notes: Orders
-Never delete orders: mark them cancelled.        ← yours, never touched
+With `file` alone, Cantus follows indexed references between files, including recognized edges from other languages. The response identifies the kind of reference. Ask `trace` for HTTP routes, handlers and pages.
 
-<!-- cantus:start … -->
-## Block `src-orders` — Orders (domain)
-- Uses: Database (`src-db`: db).
-- Used by: Checkout (`src-checkout`: Order, createOrder).
-- Most called from other blocks: `createOrder` (1). Check their callers before changing a signature.
-<!-- cantus:end -->
-```
+Omit `depth` to traverse the whole reachable graph. Nodes are visited once per direction, and edges to an already visited node are returned without repeating its subtree. To continue a page, pass the reported next `offset` and `fingerprint` with the same query. Start again from zero after a project change.
 
-The generated part is deterministic, so it only changes in git when the code does.
+### Generated project instructions
+
+`cantus agents` writes specialist definitions to `.claude/agents/`. The agent queries MCP for call details as needed. Run `cantus notes` to clean up files generated by earlier versions. It removes the marked sections and generated-only files and preserves hand-written project instructions. `cantus init` also applies that migration.
 
 ### Refining the map (experimental)
 
 The analysis finds blocks, arrows and callers, but not what a block is for: blocks it infers have folder names and no description. `cantus refine` asks Claude Code, in a read-only session, to fill that in for blocks that are new or changed since the last refine (`--all` for every block, or name the blocks):
 
 - a one-line description, a clearer name when the block still has its folder's, a layer for `unassigned` blocks;
-- up to five notes on working in the block (entry points, conventions, pitfalls), each naming the block's files it rests on. They go to the map, the block's notes and its briefing;
+- up to five notes on working in the block (entry points, conventions, pitfalls), each naming the block's files it rests on. They go to the map and the block's briefing;
 - suggestions to split, merge or exclude, never applied. They are printed with an id, and kept in `.cantus/cache/refine-suggestions.json` (out of git, like the other caches) until someone closes them: `check` and `map` list each as a `refine-suggestion` finding (not in a block's briefing), so an agent that ran `refine`, or any later session, sees them and can apply the ones the user agrees to with the map tools. `cantus suggestions` lists the open ones; `cantus suggestions dismiss <id>...|all`, or the MCP tool `dismiss_suggestion`, closes them. Running `refine` again adds new suggestions and keeps the same one once; one about a block that no longer exists disappears.
 
-Cantus checks the answer before writing it: a note that names a file that does not exist, or is not in the block, is left out and reported; a text longer than 300 characters is cut after its last whole sentence that fits; a layer that would break the layer rules for the block's arrows (against the layers already given) is not written and comes back as a suggestion. Fields you wrote stay yours (the block's `refined.fields` lists what refine owns), and blocks, arrows, paths and callers are not part of the answer at all. Blocks are sent in sessions of up to eight, siblings (folders with the same parent) together; every session is told the same language (`--language <name>`; by default that of the descriptions the map already has, else the project's comments), and a block named "Shop · Orders" among others "Shop · …" keeps that prefix when renamed. If the project already keeps Cantus's notes in its `AGENTS.md`/`CLAUDE.md`, refine rewrites the notes of the blocks it just refined (not all of them) and lists which files it updated and which it created. It costs a Claude Code session per eight blocks, so it never runs on its own. Measured on task success and cost (werkzeug, and a large legacy ASP.NET project: two tasks, two rounds per side each) it showed no advantage over the raw map; those runs do not measure the map's quality. In use on two projects it placed blocks left `unassigned` in the right layer. It is optional, and it is worth trying mostly where block names say little about the code; context files written by a model can also make agents explore more and cost more ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)).
+Cantus checks the answer before writing it: a note that names a file that does not exist, or is not in the block, is left out and reported; a text longer than 300 characters is cut after its last whole sentence that fits; a layer that would break the layer rules for the block's arrows (against the layers already given) is not written and comes back as a suggestion. Fields you wrote stay yours (the block's `refined.fields` lists what refine owns), and blocks, arrows, paths and callers are not part of the answer at all. Blocks are sent in sessions of up to eight, siblings (folders with the same parent) together; every session is told the same language (`--language <name>`; by default that of the descriptions the map already has, else the project's comments), and a block named "Shop · Orders" among others "Shop · …" keeps that prefix when renamed. It costs a Claude Code session per eight blocks, so it never runs on its own. Measured on task success and cost (werkzeug, and a large legacy ASP.NET project: two tasks, two rounds per side each) it showed no advantage over the raw map; those runs do not measure the map's quality. In use on two projects it placed blocks left `unassigned` in the right layer. It is optional, and it is worth trying mostly where block names say little about the code; context files written by a model can also make agents explore more and cost more ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)).
 
 ## What a branch changes
 
@@ -511,7 +505,7 @@ Done:
 
 - **Analysis:** TypeScript/JavaScript with callers and contracts (JSDoc types included, Closure syntax too); classic scripts and the pages that load them; Vue components; HTTP calls and the endpoints that serve them (C#, Flask/FastAPI/Django, Minimal API); Python, C#, Rust, Go and Java through tree-sitter.
 - **Map:** groups of blocks as working scopes; team documents for blocks, groups or everyone.
-- **Agents:** per-block notes, MCP server, Claude Code plugin (skill, hooks, block specialists).
+- **Agents:** MCP server, Claude Code plugin (skill, hooks, block specialists).
 - **Live map:** `cantus serve`; requests to the lead of a worktree, worktrees prepared for a session (diff, merge, discard) and the Worktrees column; tasks started by the lead (Claude Code through the Agent SDK, approvals on the map); unattended runs (`cantus task`).
 
 Tried with a real Claude Code (plugin, hooks, tasks from the map, unattended runs, tasks over the whole project) on open-source projects, and the analysis on a handful of open source repositories. Codex has not been run for real.
@@ -537,6 +531,6 @@ pnpm install
 npm test        # builds, then runs node --test (tests/*.test.mjs)
 ```
 
-Cantus builds with TypeScript 7 and maps itself: see `.cantus/model.json` and the `AGENTS.md` files in `src/`.
+Cantus builds with TypeScript 7 and maps itself: see `.cantus/model.json`.
 
 Trying Cantus on a real project: `scripts/collect-report.sh <project>` runs every step and collects outputs, timings, logs and the size of each MCP answer into `<project>/cantus-report/`..

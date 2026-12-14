@@ -51,7 +51,7 @@ function listing(root) {
   return out.sort();
 }
 
-test("init on a new project saves the map, the notes and the specialists, and a second run changes nothing", { skip: !posix }, () => {
+test("init on a new project saves the map and the specialists, and a second run changes nothing", { skip: !posix }, () => {
   const root = copyFixture("shop");
   git(root, "init", "-q", "-b", "main");
   const bin = fakeBin();
@@ -73,7 +73,7 @@ test("init without a terminal and without --yes does not write notes or speciali
   const root = copyFixture("shop");
   const run = init(root, [], fakeBin());
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Notes skipped/);
+  assert.match(run.stdout, /Specialists skipped/);
   assert.ok(fs.existsSync(path.join(root, ".cantus", "model.json")), "the map is under .cantus: no question needed");
   assert.ok(!fs.existsSync(path.join(root, ".claude", "agents")) || fs.readdirSync(path.join(root, ".claude", "agents")).length === 0);
   const notes = listing(root).filter((file) => /(^|[\\/])(AGENTS|CLAUDE)\.md:/.test(file));
@@ -131,7 +131,8 @@ test("a failed init preserves the existing map, notes and specialists", () => {
   fs.mkdirSync(path.join(root, ".claude"), { recursive: true });
   const first = init(root, ["--yes"]);
   assert.equal(first.status, 0, first.stderr);
-  const files = [".cantus/model.json", "AGENTS.md", "src/orders/AGENTS.md", ...fs.readdirSync(path.join(root, ".claude/agents")).map((file) => `.claude/agents/${file}`)];
+  fs.writeFileSync(path.join(root, "AGENTS.md"), "# Handwritten instructions\n");
+  const files = [".cantus/model.json", "AGENTS.md", ...fs.readdirSync(path.join(root, ".claude/agents")).map((file) => `.claude/agents/${file}`)];
   const before = files.map((file) => fs.readFileSync(path.join(root, file), "utf8"));
   fs.writeFileSync(path.join(root, "src/orders/index.ts"), "export function broken( {\n");
   const run = init(root, ["--yes"]);

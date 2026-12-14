@@ -17,7 +17,6 @@ import {
   renderContextPrompt,
   resolveScope,
   saveGroup,
-  writeNotes,
   writeProjectIndex,
 } from "../dist/index.js";
 import { copyFixture, shopModel } from "./helpers.mjs";
@@ -132,8 +131,8 @@ test("hooks see a group specialist's whole scope", () => {
   assert.equal(handleHook("pre-edit", edit("src/orders/index.ts"), root), undefined, "inside the group, and its only caller is inside too");
   const outside = handleHook("pre-edit", edit("src/db/client.ts"), root).hookSpecificOutput.additionalContext;
   assert.match(outside, /src\/db\/client\.ts belongs to block `src-db` \(Database\), outside the group `checkout-flow`/);
-  assert.match(outside, /- db ← src\/orders\/index\.ts:10, src\/web\/checkout-page\.ts:6/);
-  assert.match(handleHook("pre-edit", edit("src/checkout/index.ts"), root).hookSpecificOutput.additionalContext, /- placeOrder ← src\/web\/checkout-page\.ts:5/);
+  assert.match(outside, /before changing the API/);
+  assert.match(handleHook("pre-edit", edit("src/checkout/index.ts"), root).hookSpecificOutput.additionalContext, /call_tree/);
 });
 
 test("CLI: group save, groups, context --group, group delete", () => {
@@ -148,7 +147,7 @@ test("CLI: group save, groups, context --group, group delete", () => {
   assert.match(run("groups").stdout, /No saved groups/);
 });
 
-test("the view and the root notes list the groups", () => {
+test("the view lists the groups", () => {
   const root = mappedShop();
   const model = groupedModel();
   const analysis = analyze(root, { model, skipGit: true });
@@ -157,6 +156,4 @@ test("the view and the root notes list the groups", () => {
   assert.deepEqual(group.neighbors, ["src-db", "src-payments"]);
   assert.equal(group.callers, 1);
   assert.ok(group.contextTokens > 0);
-  writeNotes(analysis, model);
-  assert.match(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"), /- `checkout-flow` \(Checkout flow\): src-checkout, src-pricing, src-orders/);
 });

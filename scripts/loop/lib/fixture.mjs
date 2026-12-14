@@ -143,7 +143,7 @@ export function initRepo(dir) {
 }
 
 /**
- * Maps a project with Cantus (map, specialists, notes) unless it has a map already, sets the verify
+ * Maps a project with Cantus (map and specialists) unless it has a map already, sets the verify
  * command, and commits the result so worktrees of the tasks start from it. What git ignores (the map,
  * in the user's repository) is not committed: Cantus copies it into the worktrees of its tasks.
  */
@@ -180,8 +180,7 @@ export function mapProject(ctx, dir, { verify, force = false, modelPatch, refine
     }
   }
   cantus("agents");
-  cantus("notes");
   git(dir, "add", "-A");
-  if (git(dir, "diff", "--cached", "--quiet").code !== 0) git(dir, "-c", "user.email=loop@cantus.local", "-c", "user.name=Cantus loop", "commit", "-q", "-m", "Cantus map, specialists and notes");
+  if (git(dir, "diff", "--cached", "--quiet").code !== 0) git(dir, "-c", "user.email=loop@cantus.local", "-c", "user.name=Cantus loop", "commit", "-q", "-m", "Cantus map and specialists");
   return { model: readJson(modelFile), steps, refined };
 }

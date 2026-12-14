@@ -20,7 +20,6 @@ import {
   saveGroup,
   unassignDoc,
   validateModel,
-  writeNotes,
   ProjectState,
   startMapServer,
 } from "../dist/index.js";
@@ -111,15 +110,10 @@ test("briefings carry the team's documents next to the code's context", () => {
   assert.match(stale.message, /Document `docs\/pricing\.md`: the file does not exist/);
 });
 
-test("block notes and subagents point to the documents", () => {
+test("subagents point to the documents", () => {
   const root = project();
   const model = documented();
   const analysis = analyze(root, { model, skipGit: true });
-  writeNotes(analysis, model);
-  const notes = fs.readFileSync(path.join(root, "src/pricing/AGENTS.md"), "utf8");
-  assert.match(notes, /- Read before working here: `docs\/pricing\.md`, `docs\/big-spec\.md` \(Full pricing spec\)\./);
-  assert.match(notes, /- Shared notes for the whole project: `docs\/conventions\.md` \(Code style and naming\)\./);
-  assert.match(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8"), /Shared notes for every agent[^\n]*\n\n- `docs\/conventions\.md` — Code style and naming/);
   exportClaudeAgents(analysis, model);
   assert.match(fs.readFileSync(path.join(root, ".claude/agents/block-src-pricing.md"), "utf8"), /The team's notes for you are part of that briefing: `docs\/pricing\.md`, `docs\/big-spec\.md`, `docs\/conventions\.md`/);
   assert.match(fs.readFileSync(path.join(root, ".claude/agents/group-checkout-flow.md"), "utf8"), /`docs\/checkout-flow\.md`/);

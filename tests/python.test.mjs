@@ -114,11 +114,12 @@ test("Python: the post-edit hook warns when an edit changes a function other blo
 
   fs.writeFileSync(rules, original.replace("discount: float = 0) -> float", "discount: float, currency: str) -> float"));
   const changed = edit().hookSpecificOutput.additionalContext;
-  assert.match(changed, /^Cantus: this edit changes the API of src\/shop\/pricing\/rules\.py that other blocks rely on/);
-  assert.match(changed, /- total changed its declaration; other blocks call it: src\/shop\/api\/app\.py:11, src\/shop\/orders\/service\.py:14/);
+  assert.match(changed, /^Cantus: this edit changes the API of src\/shop\/pricing\/rules\.py\. Ask `review_changes` for affected references/);
+  assert.match(changed, /- total changed its declaration and has indexed external references/);
+  assert.doesNotMatch(changed, /src\/shop\/(api|orders)\//);
 
   fs.writeFileSync(rules, original.replace("def total(", "def _total("));
-  assert.match(edit().hookSpecificOutput.additionalContext, /- total is no longer exported, but other blocks use it/);
+  assert.match(edit().hookSpecificOutput.additionalContext, /- total is no longer exported and has indexed external references/);
 
   fs.writeFileSync(rules, original.replace("def total(items", "def total(items, (("));
   assert.equal(edit(), undefined, "a file that does not parse is mid-edit: no warning");

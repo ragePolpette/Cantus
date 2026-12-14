@@ -58,7 +58,7 @@
       "include": [
         "src/map"
       ],
-      "description": "Keeps the map in step with the code: updates it, writes per-block notes (AGENTS.md), scaffolds a new project from a design."
+      "description": "Updates the map, manages scoped documents, and scaffolds a new project from a design."
     },
     {
       "id": "src-mcp",
@@ -67,7 +67,7 @@
       "include": [
         "src/mcp"
       ],
-      "description": "Exposes the map, block briefings, API search and callers to coding CLIs over MCP."
+      "description": "Exposes the map, block briefings, API search, and call graphs on demand over MCP."
     },
     {
       "id": "src-hooks",
@@ -76,7 +76,7 @@
       "include": [
         "src/hooks"
       ],
-      "description": "Claude Code hooks: a short map at session start, block and callers context before an edit, broken-API warnings after it; reads a compact project index."
+      "description": "Claude Code hooks for session orientation, block ownership, and API change warnings. Reads a compact project index."
     },
     {
       "id": "src-serve",

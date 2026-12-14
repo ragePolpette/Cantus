@@ -98,20 +98,6 @@ export function openBrowser(url: string, platform: NodeJS.Platform = process.pla
   }
 }
 
-/** A block folder of a project already carries notes written by Cantus (the person accepted them before). */
-export function hasGeneratedNotes(root: string, folders: string[], marker: string): boolean {
-  for (const folder of folders) {
-    for (const name of ["AGENTS.md", "CLAUDE.md"]) {
-      try {
-        if (fs.readFileSync(path.join(root, folder, name), "utf8").includes(marker)) return true;
-      } catch {
-        // not there
-      }
-    }
-  }
-  return false;
-}
-
 /** Specialists written by Cantus are already in `.claude/agents` (the person accepted them before). */
 export function hasExportedAgents(root: string): boolean {
   try {

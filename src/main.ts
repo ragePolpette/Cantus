@@ -12,7 +12,7 @@ import { describeImpact } from "./analysis/reach.js";
 import { deltaFailures, renderDelta } from "./analysis/delta.js";
 import { compareProject } from "./state/compare.js";
 import { BRIEFING_TOKENS, buildScopePack, formatTokens, renderContextPrompt, resolveScope } from "./context/index.js";
-import { NOTES_START, describeNotes, writeNotes } from "./map/notes.js";
+import { describeNotes, writeNotes } from "./map/notes.js";
 import { type RefineResult, applyRefinement, blocksToRefine, describeRefinement, refineBatches } from "./map/refine.js";
 import { addSuggestions, dismissSuggestions, readSuggestions } from "./analysis/suggestions.js";
 import { requestRefinement } from "./run/refine.js";
@@ -43,7 +43,7 @@ import { readServeInfo } from "./state/serve-info.js";
 import { PlanRunner, PlanStore, orderPlan, readPlan, renderPlanText } from "./run/plans.js";
 import { RUNS_DIR, TaskManager, autonomousPolicy, resolveCheck, type Runner, type TaskEvent, type TaskRecord } from "./run/tasks.js";
 import { pathToFileURL } from "node:url";
-import { NEEDS_GIT, PLUGIN_COMMANDS, codexBlock, gitInfo, hasCommand, hasExportedAgents, hasGeneratedNotes, languageSummary, mcpRegistered, openBrowser, pluginInstalled, registerClaudeMcp } from "./init.js";
+import { NEEDS_GIT, PLUGIN_COMMANDS, codexBlock, gitInfo, hasCommand, hasExportedAgents, languageSummary, mcpRegistered, openBrowser, pluginInstalled, registerClaudeMcp } from "./init.js";
 import { rerootModel } from "./map/reroot.js";
 import { exitAfterFlush } from "./exit.js";
 
@@ -53,12 +53,12 @@ Usage: cantus <command> [options]
 
 Commands:
   init                 Set up Cantus in this project and open the live map: checks (node, git, readable
-                       files), saves or updates the map, summarizes the findings, offers per-block notes and
-                       Claude Code specialists (asks first: they are files in your project), says how to give
+                       files), saves or updates the map, summarizes the findings, offers Claude Code
+                       specialists (asks first: they are files in your project), says how to give
                        a coding agent access (plugin; --mcp registers the MCP server for you only), then
                        serves the map and opens the browser. Safe to run again. It does not install or update
                        Cantus and does not edit your .gitignore, your code or git
-      --yes            Accept the notes and specialists without asking
+      --yes            Accept the specialists without asking
       --mcp            Register the MCP server in Claude Code (this project, this user: not .mcp.json)
       --no-serve       Stop after the setup, do not start the map
       --no-open        Start the map but do not open the browser
@@ -132,8 +132,7 @@ Commands:
                        analysis.include/exclude, outside folders), ids and everything else stay. Shows what
                        it would write; --write saves .cantus/model.json here (never over an existing one;
                        the old map is left where it is)
-  notes                Update the generated section of each block's AGENTS.md
-                       (or CLAUDE.md) and the root pointer
+  notes                Remove legacy Cantus sections from AGENTS.md and CLAUDE.md
   refine [<block>,...] Improve the map with Claude Code, reading only: a description per
                        block, a layer for unassigned ones, a few notes on working in each
                        (with the files they rest on), and suggestions it does not apply.
@@ -517,17 +516,12 @@ async function cmdInit(root: string, options: InitOptions): Promise<number> {
   for (const line of renderFindings(findings, analysis).slice(0, 3)) console.log(`    [${line.kind}] ${line.message}`);
   if (findings.length) console.log("    `cantus check --full` lists them all.");
 
-  // 3. Files in the project, outside .cantus/: ask first (they are tracked files).
-  const folders = analysis.blocks.flatMap((info) => info.block.include);
-  const accepted = hasGeneratedNotes(root, folders, NOTES_START);
+  // 3. Retire legacy instructions and offer Claude Code specialists.
   if (dry) {
-    say("·", `Would offer notes for up to ${analysis.blocks.length} blocks${accepted ? " (already accepted here: refreshed)" : ""} and Claude Code specialists.`);
+    say("·", `Would remove legacy Cantus notes if present and offer up to ${analysis.blocks.length} Claude Code block specialists.`);
   } else {
-    const notesOk = accepted || options.yes || (await askYesNo(`Write per-block notes (AGENTS.md or CLAUDE.md in the blocks' folders, up to ${analysis.blocks.length} files)?`));
-    if (notesOk) {
-      const result = writeNotes(analysis, model);
-      say("✓", `Notes: ${describeNotes(result)}. Unchanged: ${result.unchanged.length}.`);
-    } else say("·", `Notes skipped${process.stdin.isTTY ? "" : " (no terminal to ask: --yes accepts)"}. Later: cantus notes.`);
+    const legacy = writeNotes(analysis);
+    if (legacy.written.length || legacy.removed.length) say("✓", `Legacy notes: ${describeNotes(legacy)}.`);
     const hasClaude = fs.existsSync(path.join(root, ".claude")) || hasCommand("claude");
     if (hasClaude) {
       const agentsOk = hasExportedAgents(root) || options.yes || (await askYesNo(`Write a Claude Code specialist per block (.claude/agents, up to ${analysis.blocks.length} files)?`));
@@ -816,7 +810,6 @@ function cmdNotes(root: string): number {
   const { analysis, model } = load(root);
   const result = writeNotes(analysis, model);
   console.log(`Notes: ${describeNotes(result)}. Unchanged: ${result.unchanged.length}.`);
-  if (result.skipped.length) console.log(`Blocks without a folder of their own (no notes): ${result.skipped.join(", ")}.`);
   return 0;
 }
 
@@ -860,12 +853,6 @@ async function cmdRefine(root: string, only: string | undefined, options: Record
   if (options.json) console.log(JSON.stringify({ blocks: ids, sessions, ...(costUsd > 0 ? { costUsd } : {}), ...total }, null, 2));
   else console.log(describeRefinement(total, ids.length) + (cost ? `\n\n${cost.trim()}` : ""));
   const refreshed = analyze(root, { model: current });
-  const rootNotes = ["AGENTS.md", "CLAUDE.md"].map((name) => path.join(root, name)).find((file) => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(NOTES_START));
-  if (rootNotes) {
-    // Only the blocks just refined: the notes of the others are not touched by a run that did not look at them.
-    const notes = writeNotes(refreshed, current, { only: ids });
-    if (notes.written.length || notes.removed.length) console.error(`Notes: ${describeNotes(notes)}.`);
-  }
   const agents = refreshClaudeAgents(refreshed, current);
   if (agents?.written.length) console.error(`Subagents updated: ${agents.written.join(", ")}.`);
   return 0;

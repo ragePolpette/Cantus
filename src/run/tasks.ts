@@ -484,7 +484,7 @@ export class TaskManager {
       : resolveScope(analysis, model, spec).scope;
     const briefing = orchestrated
       ? renderProjectBriefing(analysis, model, installedSpecialists(this.state.root)) + (plan ? "\n" + renderPlan(plan, analysis) : "")
-      : renderContextPrompt(buildScopePack(analysis, scope, model, findings), { root: analysis.root, inlineSources: false, maxTokens: BRIEFING_TOKENS });
+      : renderContextPrompt(buildScopePack(analysis, scope, model, findings), { root: analysis.root, inlineSources: false, maxTokens: BRIEFING_TOKENS, includeRelationships: false });
     const id = randomBytes(4).toString("hex");
     const isolation = spec.isolation ?? "in-place";
     const task: TaskRecord = {
@@ -1758,14 +1758,14 @@ function composeBuildPrompt(task: TaskRecord, briefing: string): string {
 function composePrompt(task: TaskRecord, briefing: string): string {
   const scope = task.scope.blocks.length === 1 ? `the block \`${task.scope.blocks[0]}\`` : `the group ${task.scope.name} (${task.scope.blocks.join(", ")})`;
   return [
-    `You are working in a project mapped by Cantus. Your scope for this task is ${scope}; the briefing below describes it: its API, what it uses, and who calls it.`,
+    `You are working in a project mapped by Cantus. Your scope for this task is ${scope}; the briefing below describes its scope and API.`,
     "",
     briefing,
     "---",
     "",
     `Task: ${task.prompt}`,
     "",
-    "Keep changes inside the scope's paths where you can. Tests, the changelog and other files that belong to no block are part of the task: update them with the code. If something in another block is needed, do the minimum and say exactly what. Before writing a helper, check whether one exists; before changing an export, update its callers listed above. Finish with a short report: files changed, exported API added or changed, call sites updated, anything left outside the scope.",
+    "Keep changes inside the scope's paths where you can. Tests, the changelog and other files that belong to no block are part of the task: update them with the code. If something in another block is needed, do the minimum and say exactly what. Before writing a helper, check whether one exists; before changing an export, query callers. Use call_tree for transitive callers and callees. Finish with a short report: files changed, exported API added or changed, call sites updated, anything left outside the scope.",
   ].join("\n");
 }
 

@@ -83,7 +83,8 @@ test("an edit task asks before each change, flags files outside its scope, and b
   assert.equal(runs[0].request.permissionMode, "default");
   assert.equal(runs[0].request.cwd, root);
   assert.match(runs[0].request.prompt, /Your scope for this task is the block `src-checkout`/);
-  assert.match(runs[0].request.prompt, /`src\/web\/checkout-page\.ts:5` \(src-web\)/, "the briefing lists the scope's callers");
+  assert.doesNotMatch(runs[0].request.prompt, /## Callers of your API|## Dependents|## Neighbor contracts/);
+  assert.match(runs[0].request.prompt, /Use call_tree for transitive callers and callees/);
   assert.match(runs[0].request.prompt, /Task: Add a discount/);
 
   const inside = await waitFor(() => task.approvals[0], "the first approval");
@@ -578,7 +579,7 @@ test("a task takes the model chosen for it, else the map's, and refuses a name t
   assert.equal(runs[3].request.model, "claude-opus-5-5");
 });
 
-test("a task started from the map gets a briefing within the budget, the neighbor's unused exports counted and not listed", async () => {
+test("a task started from the map keeps the briefing in budget without copying the neighbor's exports", async () => {
   const root = mappedShop();
   fs.writeFileSync(path.join(root, "src/pricing/big.ts"), Array.from({ length: 3000 }, (_, i) => `/** Rate number ${i}, documented at length so the briefing grows. */\nexport function rate${i}(amount: number): number { return amount * ${i}; }`).join("\n") + "\n");
   fs.appendFileSync(path.join(root, "src/pricing/index.ts"), 'export * from "./big.js";\n');

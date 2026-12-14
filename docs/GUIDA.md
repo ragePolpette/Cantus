@@ -74,7 +74,6 @@ Fallo **prima** di aprire Claude Code nel progetto:
 cd il-tuo-progetto
 cantus analyze --write    # deduce i blocchi dalle cartelle e salva la mappa (.cantus/model.json)
 cantus check              # segnalazioni e problemi incontrati leggendo il codice
-cantus notes              # note per blocco, in AGENTS.md nella cartella di ogni blocco
 cantus agents             # uno specialista Claude Code per blocco, in .claude/agents/
 ```
 
@@ -84,7 +83,7 @@ Cosa è successo:
 
 - **`.cantus/model.json`** è la mappa: blocchi, frecce, livelli, i nomi e le descrizioni che scrivi tu. Quando rilanci `cantus analyze --write` aggiorna la mappa dal codice e **tiene quello che hai scritto**. I blocchi nuovi arrivano come "non assegnati" a un livello.
 - **`.cantus/analysis.log`** raccoglie tutto quello che l'analisi ha incontrato (errori di sintassi, import che non si risolvono, file non letti). Un file rotto non ferma mai l'analisi.
-- **Le note** (`cantus notes`) sono una sezione generata dentro l'`AGENTS.md` di ogni blocco (o nel suo `CLAUDE.md`, se la cartella ne ha uno con testo tuo). Se il progetto ha un `CLAUDE.md` alla radice, Claude Code non legge nessun `AGENTS.md`: Cantus crea in ogni cartella un `CLAUDE.md` di una riga (`@AGENTS.md`) che lo importa, così le note stanno in un posto solo e le vedono sia Claude Code sia Codex. Quello che scrivi tu fuori dai marcatori non viene toccato. Claude Code e Codex le caricano solo quando lavorano in quella cartella.
+- **Le chiamate** si consultano via MCP con `call_tree`. Per JavaScript e TypeScript passa `symbol` e scegli `direction` tra `callers`, `callees` e `both`. Senza `depth` la visita prosegue fino al termine del grafo statico, con risposta paginata. Con il solo `file` puoi seguire i riferimenti tra file anche per gli altri linguaggi analizzati.
 - **Gli specialisti** sono sotto-agenti `block-<id>`, ognuno col briefing del proprio blocco. `cantus analyze --write` crea anche la cartella `.claude/agents`: serve che esista **prima** dell'avvio della sessione, perché Claude Code carichi a caldo gli specialisti scritti dopo.
 
 **Cosa mettere in git.** `.cantus/model.json` e le note sì, se la squadra deve condividerli; `.cantus/cache/` e `.cantus/*.log` no (si ricostruiscono, e altrimenti contano come lavoro non committato). Cantus scrive da solo `.cantus/.gitignore` (`cache/`, `runs/`, `*.log`, `*.html`) la prima volta che salva qualcosa di ricostruibile; se il file c'è già non lo tocca. Se il tuo repository tracciava già la cache, `check` segnala `tracked-cache` con il comando per smettere (`git rm -r --cached .cantus/cache .cantus/runs`): senza, due worktree che si uniscono vanno in conflitto su quei file.
@@ -323,7 +322,7 @@ Nel briefing prima vengono i documenti comuni, poi quelli del blocco o del grupp
 
 **Note di dominio scritte a mano.** Se vuoi una nota per un blocco o un gruppo, scrivi tu il file Markdown, per esempio `.cantus/domain/src-pricing.md`, e dai a Cantus l'indice in uno di questi modi, tutti verificati: nel pannello **Documenti** della mappa (la cartella `.cantus/domain` è l'unica con il punto che l'elenco dei file offre; da lì assegni, leggi e modifichi la nota), da riga di comando `cantus doc add .cantus/domain/src-pricing.md --block src-pricing` (o `--group <id>`, o `--common` per tutti), oppure con lo strumento `assign_doc` del capo. `cantus docs` elenca dove va ogni documento; `cantus doc remove <percorso>` o `unassign_doc` lo toglie dal blocco **senza cancellare il file**. Il briefing del blocco la porta sotto «Notes for this block» e `cantus notes` non la tocca.
 
-**Note a mano.** Nelle `AGENTS.md` dei blocchi scrivi liberamente fuori dai marcatori `cantus:start` / `cantus:end`; la sezione generata è deterministica, quindi cambia in git solo quando cambia il codice.
+**Migrazione.** `cantus notes` rimuove le sezioni che le vecchie versioni generavano negli `AGENTS.md` e `CLAUDE.md`. Le istruzioni scritte a mano restano disponibili.
 
 ## 10. Capire i problemi segnalati
 

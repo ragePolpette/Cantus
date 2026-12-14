@@ -19,5 +19,6 @@
   { "version": "0.2.18", "hash": "6d9ec442c77c01181a09492250843941b6b78c4101d4939d1f9c43c4df3f4586" },
   { "version": "0.2.19", "hash": "b5823f9e881166d14f815fa191a58a5d50420a243ab994408203a4594e5fb458" },
   { "version": "0.2.20", "hash": "86376df2de8dfc72e875c1357616d4e1a4acea4c7c76960311497def237f5326" },
-  {"version": "0.2.21", "hash": "87952cb4e6b301b3812741b46ede0c3571ab764cd7e8a0db7c2d6f554722de97"}
+  {"version": "0.2.21", "hash": "87952cb4e6b301b3812741b46ede0c3571ab764cd7e8a0db7c2d6f554722de97"},
+  { "version": "0.2.22", "hash": "15186fbda4bdbc88aae242de19d1e60a2b8c72a677fa0ffcf3096779a5a40c3a" }
 ]

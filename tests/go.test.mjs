@@ -48,7 +48,7 @@ test("Go: a changed signature warns callers in other blocks", () => {
   assert.equal(handleHook("post-edit", { cwd: root, tool_name: "Edit", tool_input: { file_path: file } }, root), undefined);
   fs.writeFileSync(file, original.replace("Text  string", "Text  []byte"));
   const hook = handleHook("post-edit", { cwd: root, tool_name: "Edit", tool_input: { file_path: file } }, root);
-  assert.match(hook.hookSpecificOutput.additionalContext, /- Item: changed: Text; other blocks use it here: cmd\/main\.go:9/);
+  assert.match(hook.hookSpecificOutput.additionalContext, /- Item: changed: Text; the changed members have indexed external references/);
   fs.writeFileSync(file, original.replace("func (item *Item) Len() int", "func (item *Item) Len() int64"));
   const findings = findBreakingChanges(before, analyze(root, { skipGit: true }), "internal");
   assert.equal(findings.length, 1);

@@ -30,26 +30,21 @@ const SCHEMA = {
 export default {
   id: "istruzioni",
   title: "Istruzioni: quali file arrivano al principale e allo specialista",
-  covers: ["Esperimenti 1-2: AGENTS.md di cartella senza CLAUDE.md alla radice", "Note dei blocchi scritte da cantus notes che arrivano agli agenti"],
+  covers: ["Esperimenti 1-2: AGENTS.md di cartella senza CLAUDE.md alla radice", "Istruzioni del subagente in .claude/agents"],
   targets: ["toy"],
   async run(ctx) {
     const checks = [];
     for (const layout of LAYOUTS) {
       const dir = path.join(ctx.workDir, layout.id);
       const { root } = prepareTarget(ctx, { name: "toy" }, dir, { rootClaudeMd: layout.rootClaudeMd });
-      const notesFile = ["CLAUDE.md", "AGENTS.md"].map((name) => `src/billing/${name}`).find((file) => {
-        try {
-          return fs.readFileSync(path.join(root, file), "utf8").includes("cantus:start");
-        } catch {
-          return false;
-        }
-      });
-      checks.push(assert(`${layout.id}: cantus notes ha scritto le note del blocco`, !!notesFile, notesFile ?? "nessun file con la sezione generata in src/billing"));
-      if (!notesFile) continue;
-      const markers = { root: marker(), notes: marker() };
-      fs.appendFileSync(path.join(root, layout.rootFile), `\nMarker for a loop test: ${markers.root}\n`);
-      fs.appendFileSync(path.join(root, notesFile), `\nMarker for a loop test: ${markers.notes}\n`);
-      git(root, "commit", "-qam", "loop markers");
+      const notesFile = "src/billing/AGENTS.md";
+      const specialistFile = ".claude/agents/block-src-billing.md";
+      const markers = { root: marker(), notes: marker(), specialist: marker() };
+      for (const [file, value] of [[layout.rootFile, markers.root], [notesFile, markers.notes], [specialistFile, markers.specialist]]) {
+        fs.appendFileSync(path.join(root, file), `\nMarker for a loop test: ${value}\n`);
+      }
+      git(root, "add", "--", layout.rootFile, notesFile, specialistFile);
+      git(root, "commit", "-qm", "loop markers");
       const all = Object.values(markers);
 
       const session = await runClaude(ctx, {
@@ -88,7 +83,8 @@ export default {
       const declared = { main: session.structured?.main ?? [], sub: session.structured?.subagent ?? [] };
       const channels = [
         { key: "root", label: `${layout.rootFile} radice`, control: layout.rootClaudeMd },
-        { key: "notes", label: `note del blocco in ${notesFile}`, control: notesFile.endsWith("CLAUDE.md") },
+        { key: "notes", label: `note a mano in ${notesFile}`, control: false },
+        { key: "specialist", label: `istruzioni del sub in ${specialistFile}`, control: false },
       ];
       for (const channel of channels) {
         for (const who of ["main", "sub"]) {
@@ -98,7 +94,7 @@ export default {
           const name = `${layout.id}: ${channel.label} → ${who === "main" ? "principale" : "specialista"}`;
           const detail = `transcript: ${inTranscript ? "sì" : "no"}, dichiarato: ${said ? "sì" : "no"}`;
           // CLAUDE.md is the known channel (Experiments 1-2): if it is missing, the method is broken.
-          // AGENTS.md is the open question: recorded, not judged.
+          // Record other instruction channels as observations.
           checks.push(channel.control ? assert(name, inTranscript || said, detail) : observe(name, inTranscript || said, detail));
         }
       }

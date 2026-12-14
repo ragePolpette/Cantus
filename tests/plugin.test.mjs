@@ -54,14 +54,15 @@ test("cantus agents says when .claude/agents is new: an open session loads those
   assert.doesNotMatch(spawnSync(process.execPath, [cli, "agents", "-C", fresh], { encoding: "utf8" }).stdout, /folder is new/);
 });
 
-test("before an edit: the file's block, and who calls its exports", () => {
+test("before an edit: the file's block and an invitation to query callers", () => {
   const root = indexedShop();
   const input = { cwd: root, tool_name: "Edit", tool_input: { file_path: path.join(root, "src/orders/index.ts") } };
 
   const main = handleHook("pre-edit", input, root);
   assert.equal(main.hookSpecificOutput.hookEventName, "PreToolUse");
   assert.equal(main.hookSpecificOutput.permissionDecision, undefined, "never decides permissions");
-  assert.match(main.hookSpecificOutput.additionalContext, /- createOrder ← src\/checkout\/index\.ts:11/);
+  assert.match(main.hookSpecificOutput.additionalContext, /call_tree/);
+  assert.doesNotMatch(main.hookSpecificOutput.additionalContext, /checkout\/index|createOrder/);
   assert.doesNotMatch(main.hookSpecificOutput.additionalContext, /belongs to block/);
 
   const specialist = handleHook("pre-edit", { ...input, agent_type: "block-src-checkout" }, root);
@@ -79,11 +80,12 @@ test("after an edit: changed or removed exports that other blocks use, and look-
   assert.equal(handleHook("post-edit", input, root), undefined, "no change, no output");
 
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("createOrder(id: string, total: number): Order", "createOrder(id: string, total: number, currency: string): Order"));
-  assert.match(handleHook("post-edit", input, root).hookSpecificOutput.additionalContext, /- createOrder changed its declaration; other blocks call it: src\/checkout\/index\.ts:11/);
+  assert.match(handleHook("post-edit", input, root).hookSpecificOutput.additionalContext, /- createOrder changed its declaration and has indexed external references/);
 
   fs.writeFileSync(file, "export interface Order { id: string; total: number }\nexport function discount(total: number): number { return total; }\n");
   const removed = handleHook("post-edit", input, root).hookSpecificOutput.additionalContext;
-  assert.match(removed, /- createOrder is no longer exported, but other blocks use it: src\/checkout\/index\.ts:11/);
+  assert.match(removed, /- createOrder is no longer exported and has indexed external references/);
+  assert.doesNotMatch(removed, /src\/checkout\/index/);
   assert.match(removed, /the new export discount has the same name as discount in src\/pricing\/index\.ts \(block `src-pricing`\)/);
 
   fs.writeFileSync(file, "export const broken = (;");
@@ -167,7 +169,7 @@ test("cantus hook reads Claude Code's JSON on stdin and never fails the tool", (
 
   const ok = run("pre-edit", { cwd: root, tool_name: "Write", tool_input: { file_path: "src/orders/index.ts" } });
   assert.equal(ok.status, 0);
-  assert.match(JSON.parse(ok.stdout).hookSpecificOutput.additionalContext, /createOrder/);
+  assert.match(JSON.parse(ok.stdout).hookSpecificOutput.additionalContext, /call_tree/);
 
   const garbage = run("pre-edit", "{not json");
   assert.equal(garbage.status, 0);
@@ -268,7 +270,7 @@ test("the launcher runs the hooks and the CLI like the cantus command", { skip: 
   const root = indexedShop();
   const hook = spawnSync(process.execPath, [launcher, "hook", "pre-edit"], { input: JSON.stringify({ cwd: root, tool_name: "Write", tool_input: { file_path: "src/orders/index.ts" } }), encoding: "utf8", env: { ...env, CLAUDE_PROJECT_DIR: root } });
   assert.equal(hook.status, 0);
-  assert.match(JSON.parse(hook.stdout).hookSpecificOutput.additionalContext, /createOrder/, "stdin reaches the hook, its answer comes back");
+  assert.match(JSON.parse(hook.stdout).hookSpecificOutput.additionalContext, /call_tree/, "stdin reaches the hook, its answer comes back");
 
   const missing = spawnSync(process.execPath, [launcher, "--help"], { encoding: "utf8", env: { ...process.env, PATH: path.dirname(process.execPath) } });
   assert.notEqual(missing.status, 0);

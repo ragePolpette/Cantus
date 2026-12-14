@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { bySureness, matchNote } from "../analysis/analyze.js";
 import { parseSync } from "oxc-parser";
 import { currentExportShapes } from "../analysis/catalog.js";
 import { breakingMembers, describeMembers, diffMembers, mentionsMember } from "../analysis/members.js";
@@ -25,7 +24,6 @@ import { recordUsage } from "../state/usage.js";
 export type HookEvent = "session-start" | "pre-edit" | "post-edit";
 export type SubagentEvent = "subagent-start" | "subagent-stop";
 
-const MAX_SITES = 8;
 const MAX_PARTNERS = 5;
 
 /**
@@ -154,10 +152,10 @@ function sessionStart(root: string): HookOutput | undefined {
   const lines = [
     `This project has a Cantus map: ${blocks.length} blocks (${blocks.slice(0, 12).map((block) => block.id).join(", ")}${blocks.length > 12 ? ", …" : ""}).`,
     ...(mapOutline(blocks, model?.dependencies ?? [], index?.groups ?? model?.groups ?? []) ?? []),
-    "Use the Cantus MCP tools to orient (map, block_context), to reuse code (find_api) and before changing an export (callers). For work in one block, the block-<id> subagents know that block.",
+    "Use the Cantus MCP tools to orient (map, block_context), to reuse code (find_api) and before changing an export (callers, or call_tree for transitive callers and callees). For work in one block, the block-<id> subagents know that block.",
     "When a task touches more than one block, you coordinate: plan with the map, give each block's piece to its specialist (a group-<id> one, or cantus-scope, for a few blocks together), and start independent pieces in parallel. Don't edit those blocks yourself, unless the whole change is minimal: a few lines you already know how to write in each block (about 20 in total), with nothing to read or understand first. Then do it yourself: starting a specialist costs a lot. If any piece needs you to explore a block, delegate. A task that stays inside one block you may do yourself: don't delegate a small job.",
   ];
-  if (!index) lines.push("Run `cantus index` to enable callers and export warnings in the edit hooks.");
+  if (!index) lines.push("Run `cantus index` to enable export warnings in the edit hooks.");
   if (!hasSpecialists(root)) lines.push("No block specialists are installed yet: `cantus agents` creates them. Until then give each piece to a general-purpose subagent, told the block id.");
   const worktree = readWorktree(root);
   if (worktree) lines.push(`This session is in the worktree \`${worktree.folder}\` (branch \`${worktree.branch}\`): the map, the tools and the live map are this checkout's own.`);
@@ -184,7 +182,7 @@ function withoutMap(blocks: number | undefined, mapUrl?: string, worktree?: { fo
     blocks === undefined
       ? "There is no saved Cantus map or index. Run `cantus index` to enable edit hooks or `cantus analyze --write` to save a map."
       : `Cantus is available here without a saved map: ${blocks} block(s) are inferred from the folders, which is not an architecture (\`cantus analyze --write\` saves a map the user can edit).`,
-    "The Cantus MCP tools work on files and symbols anyway: `find_api` before writing a helper that may exist, `callers` before changing or removing an export (it lists every other file that uses it), `review_changes` and `diff` after the change, `check` for problems the analysis found. `block_context` briefs a folder.",
+    "The Cantus MCP tools work on files and symbols anyway: `find_api` before writing a helper that may exist, `callers` before changing or removing an export, `call_tree` for transitive callers and callees, `review_changes` and `diff` after the change, `check` for problems the analysis found. `block_context` briefs a folder.",
     ...(worktree ? [`This session is in the worktree \`${worktree.folder}\` (branch \`${worktree.branch}\`): the tools are this checkout's own.`] : []),
     ...(mapUrl ? [`The user can follow the structure on the live map: ${mapUrl}`] : []),
   ].join("\n");
@@ -235,16 +233,9 @@ function preEdit(root: string, index: ProjectIndex, file: string, agentType?: st
   } else if ((agentBlock || agentGroup) && !owner && !isSupportFile(file)) {
     lines.push(`Cantus: ${file} is outside every block of the map.`);
   }
-  // With blocks inferred from folders a block can be half the project: every other file counts, not only other blocks.
-  const scopeBlocks = new Set(index.inferred ? [] : agentGroup && owner && agentGroup.blocks.includes(owner.id) ? agentGroup.blocks : owner ? [owner.id] : []);
-  const callers = index.callSites.filter((site) => site.targetFile === file && !(site.block && scopeBlocks.has(site.block)));
-  const insideScope = new Set(index.callSites.filter((site) => site.targetFile === file && site.block && scopeBlocks.has(site.block)).map((site) => `${site.file}:${site.line}:${site.column}`)).size;
-  if (callers.length > 0) {
-    const bySymbol = new Map<string, string[]>();
-    for (const site of bySureness(callers)) bySymbol.set(site.symbol, [...(bySymbol.get(site.symbol) ?? []), `${site.file}:${site.line}${matchNote(site)}`]);
-    lines.push(`Cantus: other blocks use exports of ${file}. If you change a signature, update these call sites too:`);
-    for (const [symbol, sites] of bySymbol) lines.push(`- ${symbol} ← ${sites.slice(0, MAX_SITES).join(", ")}${sites.length > MAX_SITES ? `, … (${sites.length})` : ""}`);
-    if (insideScope > 0) lines.push(`- and ${insideScope} call site(s) in other files of this ${agentGroup ? "group" : "block"}, not listed (\`callers\` with include_same_block lists them).`);
+  const scope = new Set(index.inferred ? [] : agentGroup && owner && agentGroup.blocks.includes(owner.id) ? agentGroup.blocks : owner ? [owner.id] : []);
+  if (index.callSites.some((site) => site.targetFile === file && !(site.block && scope.has(site.block)))) {
+    lines.push(`Cantus: before changing the API of ${file}, query \`callers\` for references or \`call_tree\` for transitive paths.`);
   }
   const partners = (index.coChanges ?? []).filter((pair) => pair.files.includes(file)).slice(0, MAX_PARTNERS);
   if (partners.length > 0) {
@@ -284,24 +275,23 @@ function postEdit(root: string, index: ProjectIndex, file: string): HookOutput |
     if (now === was) continue;
     const sites = index.callSites.filter((site) => site.targetFile === file && site.symbol === name && (index.inferred || site.block !== owner?.id));
     if (sites.length === 0) continue;
-    const list = (found: typeof sites) => bySureness(found).slice(0, MAX_SITES).map((site) => `${site.file}:${site.line}${matchNote(site)}`).join(", ") + (found.length > MAX_SITES ? `, … (${found.length})` : "");
     if (now === undefined) {
-      lines.push(`- ${name} is no longer exported, but other blocks use it: ${list(sites)}`);
+      lines.push(`- ${name} is no longer exported and has indexed external references.`);
       continue;
     }
     // What changed is a member, not the class: say which, and list only the files that use it.
     const diff = diffMembers(was, now);
     if (!diff || diff.headerChanged) {
-      lines.push(`- ${name} changed its declaration; other blocks call it: ${list(sites)}`);
+      lines.push(`- ${name} changed its declaration and has indexed external references.`);
       continue;
     }
     const breaking = breakingMembers(diff);
     if (breaking.length === 0) continue; // members added to a class: nothing that exists can break
     const users = sites.filter((site) => mentionsMember(readText(root, site.file), breaking));
     if (users.length === 0) continue;
-    lines.push(`- ${name}: ${describeMembers(diff)}; other blocks use ${breaking.length > 1 ? "them" : "it"} here: ${list(users)}`);
+    lines.push(`- ${name}: ${describeMembers(diff)}; the changed members have indexed external references.`);
   }
-  if (lines.length) lines.unshift(`Cantus: this edit changes the API of ${file} that other blocks rely on. Update these call sites or keep the old form:`);
+  if (lines.length) lines.unshift(`Cantus: this edit changes the API of ${file}. Ask \`review_changes\` for affected references.`);
 
   const known = new Set(index.exports.filter((entry) => entry.file === file).map((entry) => entry.name));
   for (const name of shapes.keys()) {
