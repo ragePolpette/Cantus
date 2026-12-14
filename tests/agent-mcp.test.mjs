@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { analyze, exportClaudeAgents, saveGroup } from "../dist/index.js";
+import { analyze, exportClaudeAgents, exportCodexAgents, saveGroup, specialistInstructions } from "../dist/index.js";
 import { copyFixture, shopModel } from "./helpers.mjs";
 
 const flow = { id: "checkout-flow", name: "Checkout flow", blocks: ["src-checkout", "src-pricing"] };
@@ -34,4 +34,32 @@ test("agent.mcp writes disallowedTools into the specialists: all of them, or one
 test("agent.mcp.deny alone leaves the specialists alone: it governs unattended tasks", () => {
   const read = agents({ deny: ["jenkins"] });
   assert.doesNotMatch(read("block-src-pricing"), /disallowedTools/);
+});
+
+
+test("Codex and Claude export the same block, group and ad hoc specialist instructions", () => {
+  const root = copyFixture("shop");
+  const model = saveGroup(shopModel(), { ...flow, description: 'Unicode è, quote " and path C:\\work\nSecond line' });
+  const analysis = analyze(root, { model, skipGit: true });
+  const claude = exportClaudeAgents(analysis, model);
+  const codex = exportCodexAgents(analysis, model);
+  assert.equal(codex.written.length, claude.written.length);
+  for (const id of ["block-src-pricing", "group-checkout-flow", "cantus-scope"]) {
+    const source = fs.readFileSync(path.join(root, ".codex/agents", `${id}.toml`), "utf8");
+    const fields = Object.fromEntries(source.trimEnd().split("\n").slice(1).map((line) => {
+      const [key, value] = line.split(/ = (.*)/s);
+      return [key, JSON.parse(value)];
+    }));
+    assert.equal(fields.name, id);
+    assert.ok(fields.description.length > 10);
+    assert.equal(fields.developer_instructions, specialistInstructions(analysis, model, id));
+    assert.deepEqual(Object.keys(fields), ["name", "description", "developer_instructions"]);
+  }
+  assert.deepEqual(exportCodexAgents(analysis, model).written, []);
+  const custom = path.join(root, ".codex/agents/block-src-pricing.toml");
+  fs.writeFileSync(custom, 'name = "block-src-pricing"\n# maintained by this project\n');
+  const result = exportCodexAgents(analysis, shopModel());
+  assert.deepEqual(result.preserved, [".codex/agents/block-src-pricing.toml"]);
+  assert.deepEqual(result.removed, [".codex/agents/group-checkout-flow.toml"]);
+  assert.match(fs.readFileSync(custom, "utf8"), /maintained by this project/);
 });

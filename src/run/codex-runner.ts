@@ -21,15 +21,28 @@ export function createCodexRunner(start: StartThread): Runner {
       if (request.maxBudgetUsd !== undefined || request.maxTurns !== undefined) {
         throw new Error("Codex SDK cannot enforce Cantus's monetary budget or maximum tool turns. Use the bounded runtime timeout or choose another runner.");
       }
+      const profile = process.env.CANTUS_CODEX_PROFILE ?? "isolated";
+      if (profile !== "isolated" && profile !== "inherit") {
+        throw new Error('CANTUS_CODEX_PROFILE must be "isolated" or "inherit".');
+      }
+      const deny = request.mcpDenyRules ?? [];
+      if (profile === "inherit" && deny.length) {
+        throw new Error("The Codex inherit profile cannot enforce agent.mcp deny rules. Use the isolated profile or a Claude runner.");
+      }
+      if (deny.some((rule) => rule === "mcp__cantus" || rule.startsWith("mcp__cantus__"))) {
+        throw new Error("The Codex runner requires Cantus MCP, but agent.mcp denies it or one of its tools.");
+      }
       const readOnly = request.mode === "verify" || request.permissionMode === "plan";
       if (!readOnly && request.isolation !== "worktree") throw new Error("Codex edits require a Cantus worktree.");
       const signal = AbortSignal.any([request.abort.signal, AbortSignal.timeout(15 * 60 * 1000)]);
       signal.throwIfAborted();
       const cli = fileURLToPath(new URL("../cli.js", import.meta.url));
-      // Replace the entire table inherited from Codex. The local analyzer is the only MCP server in this run.
-      const server = `mcp_servers={cantus={command=${JSON.stringify(process.execPath)},args=${JSON.stringify([cli, "mcp", "--read-only", "-C", request.cwd])}}}`;
+      const server = `{command=${JSON.stringify(process.execPath)},args=${JSON.stringify([cli, "mcp", "--read-only", "-C", request.cwd])},enabled=true}`;
+      const extensions = profile === "inherit"
+        ? [`mcp_servers.cantus=${server}`]
+        : [`mcp_servers={cantus=${server}}`, "features.plugins=false"];
       const thread = await start(
-        { configOverrides: [server, "features.plugins=false", "sandbox_workspace_write.writable_roots=[]"] },
+        { configOverrides: [...extensions, "sandbox_workspace_write.writable_roots=[]"] },
         {
           workingDirectory: request.cwd,
           sandboxMode: readOnly ? "read-only" : "workspace-write",

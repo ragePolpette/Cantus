@@ -20,7 +20,7 @@ import { type MapDraft, MapDraftSchema, applyDraft } from "../map/draft.js";
 import { requestDraft } from "../run/draft.js";
 import { addBlock, addDependency, removeBlock, removeDependency, setLayers, updateBlock } from "../model/edit.js";
 import { type ViewData, buildViewData, lightView, panelDataOf, renderViewHtml } from "../outputs/view.js";
-import { refreshClaudeAgents } from "../outputs/claude-agents.js";
+import { refreshAgents } from "../outputs/claude-agents.js";
 import { claudeCodeRunner } from "../run/sdk-runner.js";
 import { builtInRunner } from "../run/runners.js";
 import { TaskManager, type ApprovalDecision, type Runner, type TaskRecord, type TaskSpec } from "../run/tasks.js";
@@ -74,7 +74,11 @@ export async function startMapServer(state: ProjectState, options: MapServerOpti
   let lastFingerprint = "";
   let timer: NodeJS.Timeout | undefined;
   // Chosen when a task starts: reading the map's setting here would analyze the project before the server is up.
-  const runner: Runner = options.runner ?? ((...args) => (builtInRunner(state.get().model?.agent?.runner) ?? claudeCodeRunner)(...args));
+  const selectRunner = () => builtInRunner(state.get().model?.agent?.runner) ?? claudeCodeRunner;
+  const runner: Runner = options.runner ?? Object.defineProperty(
+    ((request) => selectRunner()(request)) satisfies Runner,
+    "capabilities", { get: () => selectRunner().capabilities },
+  );
   const tasks = new TaskManager(state, runner, {
     onUpdate: (task) => {
       const data = JSON.stringify(task);
@@ -608,7 +612,7 @@ export async function startMapServer(state: ProjectState, options: MapServerOpti
           const { analysis, model } = state.get();
           if (!scope.orchestrate && (scope.block || scope.group || scope.blocks)) resolveScope(analysis, model, scope);
           // Blocks just planned on the map get their specialist before the session delegates to it (only in projects that use them).
-          refreshClaudeAgents(analysis, model);
+          refreshAgents(analysis, model);
         }
         return send(res, 201, state.requests.add(body.prompt ?? "", scope));
       }
@@ -714,7 +718,7 @@ export async function startMapServer(state: ProjectState, options: MapServerOpti
           spec.retries = typeof spec.retries === "number" && Number.isInteger(spec.retries) ? spec.retries : undefined;
           if (spec.build) {
             const { analysis, model } = state.get();
-            refreshClaudeAgents(analysis, model);
+            refreshAgents(analysis, model);
           }
           return send(res, 201, tasks.start(spec));
         }

@@ -30,8 +30,8 @@ import { worktreeVerifyContext } from "./run/worktree-report.js";
 import { readChanges } from "./state/changes.js";
 import { mergeBase, resolveRef } from "./state/refs.js";
 import { describeSelection, selectTests } from "./analysis/affected-tests.js";
-import { type ArchModel, MODEL_DIR, deleteGroup, loadModel, migrateLegacyDir, modelPath, saveGroup, saveModel, unassignDoc } from "./model/index.js";
-import { ensureAgentsFolder, exportClaudeAgents, refreshClaudeAgents } from "./outputs/claude-agents.js";
+import { type ArchModel, MODEL_DIR, deleteGroup, loadModel, migrateLegacyDir, mcpDenyRules, modelPath, saveGroup, saveModel, unassignDoc } from "./model/index.js";
+import { ensureAgentsFolder, exportClaudeAgents, exportCodexAgents, refreshAgents, type AgentsResult } from "./outputs/claude-agents.js";
 import { renderPoster } from "./outputs/poster.js";
 import { buildViewData, renderViewHtml } from "./outputs/view.js";
 import { renderMermaid } from "./outputs/mermaid.js";
@@ -154,7 +154,7 @@ Commands:
       --trust          Allow the local Roslyn server to load this C# checkout on request
       --channels       Enable Claude Code channel notifications
   snapshot             Paginated analysis JSON (--kind, --offset, --limit)
-  agents               Write one Claude Code subagent per block to .claude/agents/
+  agents               Export specialists to .claude/agents/ and .codex/agents/
   hook <event>         Claude Code hook handler (session-start, pre-edit, post-edit, user-prompt, tool-use, stop, permission, subagent-start, subagent-stop):
                        reads the hook input on stdin, prints context for the agent
   stats                What Cantus did for your agents, from .cantus/cache/usage.jsonl: briefings
@@ -521,19 +521,25 @@ async function cmdInit(root: string, options: InitOptions): Promise<number> {
   for (const line of renderFindings(findings, analysis).slice(0, 3)) console.log(`    [${line.kind}] ${line.message}`);
   if (findings.length) console.log("    `cantus check --full` lists them all.");
 
-  // 3. Retire legacy instructions and offer Claude Code specialists.
+  // 3. Retire legacy instructions and offer native specialists.
   if (dry) {
-    say("·", `Would remove legacy Cantus notes if present and offer up to ${analysis.blocks.length} Claude Code block specialists.`);
+    say("·", `Would remove legacy Cantus notes if present and offer up to ${analysis.blocks.length} block specialists per runtime.`);
   } else {
     const legacy = writeNotes(analysis);
     if (legacy.written.length || legacy.removed.length) say("✓", `Legacy notes: ${describeNotes(legacy)}.`);
-    const hasClaude = fs.existsSync(path.join(root, ".claude")) || hasCommand("claude");
-    if (hasClaude) {
-      const agentsOk = hasExportedAgents(root) || options.yes || (await askYesNo(`Write a Claude Code specialist per block (.claude/agents, up to ${analysis.blocks.length} files)?`));
+    for (const [command, label, folder, exportAgents] of [
+      ["claude", "Claude Code", ".claude", exportClaudeAgents],
+      ["codex", "Codex", ".codex", exportCodexAgents],
+    ] as const) {
+      if (!fs.existsSync(path.join(root, folder)) && !hasCommand(command)) continue;
+      const agentsOk = hasExportedAgents(root, command) || options.yes
+        || await askYesNo(`Write a ${label} specialist per block (${folder}/agents, up to ${analysis.blocks.length} block files)?`);
       if (agentsOk) {
-        const result = exportClaudeAgents(analysis, model);
-        if (result.blocked) say("!", `Specialists not written: .claude is a link to ${result.blocked}, outside the project.`);
-        else say("✓", `Specialists: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
+        const result = exportAgents(analysis, model);
+        if (result.blocked) say("!", `${label} specialists not written (${result.blocked}).`);
+        else say("✓", `Specialists for ${label}: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
+        reportAgentConflicts(result);
+        if (command === "codex" && !result.blocked) warnCodexMcpRules(model);
       } else say("·", "Specialists skipped. Later: cantus agents.");
     }
   }
@@ -858,8 +864,8 @@ async function cmdRefine(root: string, only: string | undefined, options: Record
   if (options.json) console.log(JSON.stringify({ blocks: ids, sessions, ...(costUsd > 0 ? { costUsd } : {}), ...total }, null, 2));
   else console.log(describeRefinement(total, ids.length) + (cost ? `\n\n${cost.trim()}` : ""));
   const refreshed = analyze(root, { model: current });
-  const agents = refreshClaudeAgents(refreshed, current);
-  if (agents?.written.length) console.error(`Subagents updated: ${agents.written.join(", ")}.`);
+  const written = refreshAgents(refreshed, current).flatMap((result) => result.written);
+  if (written.length) console.error(`Subagents updated: ${written.join(", ")}.`);
   return 0;
 }
 
@@ -920,17 +926,35 @@ function cmdReroot(root: string, from: string, write: boolean): number {
   return 0;
 }
 
+function reportAgentConflicts(result: AgentsResult): void {
+  for (const file of result.preserved ?? []) console.error(`Kept existing ${file}; rename it to let Cantus generate that specialist.`);
+}
+
+function warnCodexMcpRules(model: ArchModel | undefined): void {
+  if (mcpDenyRules(model?.agent?.mcp).length) {
+    console.error("Codex specialists inherit the parent session’s MCP access. Apply any required agent.mcp restrictions to the parent Codex session before delegating.");
+  }
+}
+
 function cmdAgents(root: string): number {
   const { analysis, model } = load(root);
-  const result = exportClaudeAgents(analysis, model);
-  if (result.blocked) {
-    console.error(`Nothing written: .claude in this project is a link to ${result.blocked}, outside it, shared with other checkouts. Agents written through it would show up in every session there. Make .claude a real folder here (or point the link inside the project) and run \`cantus agents\` again.`);
-    return 1;
+  const claude = exportClaudeAgents(analysis, model);
+  const codex = exportCodexAgents(analysis, model);
+  for (const [label, result] of [["Claude Code", claude], ["Codex", codex]] as const) {
+    if (result.blocked) {
+      console.error(`${label} subagents not written (${result.blocked}).`);
+      continue;
+    }
+    console.log(`${label} subagents: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
+    [...result.written, ...result.removed.map((file) => `${file} (removed)`)].forEach((file) => console.log(`  ${file}`));
+    reportAgentConflicts(result);
   }
-  console.log(`Claude Code subagents: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
-  [...result.written, ...result.removed.map((file) => `${file} (removed)`)].forEach((file) => console.log(`  ${file}`));
-  if (result.createdFolder) console.log("The .claude/agents folder is new: a Claude Code session that is already open loads these agents only after a restart (`claude --continue` keeps the conversation). Later ones are picked up while it runs.");
-  return 0;
+  if (claude.createdFolder) console.log("The .claude/agents folder is new: a Claude Code session that is already open loads these agents only after a restart (`claude --continue` keeps the conversation). Later ones are picked up while it runs.");
+  if (!codex.blocked) {
+    if (codex.written.length || codex.removed.length) console.log("Start a new Codex session to load these definitions.");
+    warnCodexMcpRules(model);
+  }
+  return claude.blocked || codex.blocked ? 1 : 0;
 }
 
 async function cmdHook(root: string, event: string, rootIsExplicit: boolean): Promise<number> {
@@ -1170,7 +1194,7 @@ async function cmdTask(root: string, args: string[], options: Record<string, str
 
   const state = new ProjectState(root);
   const { model } = state.get();
-  if (build) refreshClaudeAgents(state.get().analysis, model);
+  if (build) refreshAgents(state.get().analysis, model);
   const runner = (await runnerOption(options.runner as string | undefined)) ?? builtInRunner(model?.agent?.runner) ?? claudeCodeRunner;
   const setup = options.worktree ? (model?.agent?.worktree?.setup ?? []) : [];
   let confirmSetup = !!options["run-setup"];

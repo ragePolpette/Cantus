@@ -150,7 +150,7 @@ export function createCantusServer(root: string, options: CantusServerOptions = 
   };
 
   // Declared as a Claude Code channel: when the session was started with it (see the plugin's README), a request written on the live map reaches it at once.
-  const server = new McpServer({ name: "cantus", version: "0.2.0" }, { instructions: options.readOnly ? "Start with symbol_context when you know a symbol or source position, find_api to search for an API, and map or block_context for wider work. Check the checkout in each answer; pass worktree if your edits are elsewhere in the same repository. Use callers before changing exports, call_tree for transitive callers and callees, and diff/check after edits. Use snapshot for paginated structured results. Verify static findings against source." : INSTRUCTIONS + (options.channels ? CHANNEL_INSTRUCTIONS : ""), ...(options.channels && !options.readOnly ? { capabilities: { experimental: { "claude/channel": {} } } } : {}) });
+  const server = new McpServer({ name: "cantus", version: "0.2.0" }, { instructions: options.readOnly ? "Start with symbol_context when you know a symbol or source position, find_api to search for an API, and map or block_context for wider work. Check the checkout in each answer; pass worktree if your edits are elsewhere in the same repository. Use callers before changing exports, call_tree for transitive callers and callees, and diff/check after edits. Use snapshot for paginated structured results. When the main session delegates independent work, use its native block-<id>, group-<id> or cantus-scope specialist if available, or pass specialist_prompt to a general-purpose subagent. Verify static findings against source." : INSTRUCTIONS + (options.channels ? CHANNEL_INSTRUCTIONS : ""), ...(options.channels && !options.readOnly ? { capabilities: { experimental: { "claude/channel": {} } } } : {}) });
   // Every tool call is counted with the size of its answer (`cantus stats`).
   const register = server.registerTool.bind(server) as (name: string, config: unknown, handler: (...args: unknown[]) => unknown) => unknown;
   const analysisTools = new Set(["map", "symbol_context", "block_context", "specialist_prompt", "find_api", "callers", "call_tree", "trace", "impact", "boundary_candidates", "check", "diff", "review_changes", "worktrees", "snapshot"]);
@@ -248,7 +248,7 @@ export function createCantusServer(root: string, options: CantusServerOptions = 
     "specialist_prompt",
     {
       title: "Specialist instructions",
-      description: "The instructions of a block's, group's or `cantus-scope` specialist, for when that subagent is not among yours (Claude Code loads one written after the session started only from a folder that existed at the start). Give the returned text, followed by the task, as the prompt of a general-purpose subagent.",
+      description: "The instructions of a block's, group's or `cantus-scope` specialist, for when that native subagent is unavailable in your session. Give the returned text, followed by the task, as the prompt of a general-purpose subagent.",
       inputSchema: { worktree: WORKTREE_ARG, id: z.string().describe("Block id, group id, or cantus-scope (a block-/group- prefix is accepted)") },
       annotations: readOnly,
     },

@@ -30,7 +30,7 @@ export { buildViewData, lightView, renderViewHtml, type ViewData } from "./outpu
 export { readWorktree, type CheckoutInfo } from "./state/checkout.js";
 export { renderMermaid } from "./outputs/mermaid.js";
 export { renderPoster, type PosterOptions } from "./outputs/poster.js";
-export { agentsFolderOutside, ensureAgentsFolder, exportClaudeAgents, specialistInstructions, agentName, groupAgentName, SCOPE_AGENT, type AgentsResult } from "./outputs/claude-agents.js";
+export { agentsFolderOutside, ensureAgentsFolder, exportClaudeAgents, exportCodexAgents, specialistInstructions, agentName, groupAgentName, SCOPE_AGENT, type AgentsResult } from "./outputs/claude-agents.js";
 export { isSupportFile } from "./analysis/support.js";
 export { findTestFiles, testsByBlock, testsFor, type BlockTest } from "./analysis/tests.js";
 export { selectTests, describeSelection, type TestSelection } from "./analysis/affected-tests.js";

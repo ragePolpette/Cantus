@@ -11,7 +11,7 @@ On h3, Cantus matched 1,060 of 1,079 cross-file TypeScript references in the ben
 - **Blocks and arrows.** The analysis reads your code and proposes blocks (modules) and the dependencies between them. You can name, describe and group them in `.cantus/model.json`.
 - **Callers and breaking changes.** For recognized exports it indexes references from other blocks. MCP's `call_tree` follows callers and callees on demand. After an edit, Cantus warns when a changed export has indexed consumers and points the agent to `review_changes` for locations. `cantus impact` shows what a change in a block can reach, directly and through others.
 - **Front end to backend.** It links statically recognizable `fetch` and Ajax calls to endpoints in ASP.NET, Minimal API, Flask, FastAPI and Django.
-- **A briefing per block.** What the block exports, what it uses from the others, who calls it, its tests and its team documents, with a default budget of about 14k estimated tokens. Subagent definitions live in `.claude/agents/`.
+- **A briefing per block.** What the block exports, what it uses from the others, who calls it, its tests and its team documents, with a default budget of about 14k estimated tokens. Subagent definitions live in `.claude/agents/` and `.codex/agents/`.
 - **For coding agents.** An MCP server, a Claude Code plugin with hooks and per-block specialists, and Git worktree workflows for reviewing agent changes.
 
 ## Languages
@@ -64,7 +64,7 @@ cantus context src-orders # the briefing for working on one block
 Then, as you need them:
 
 ```bash
-cantus agents             # one Claude Code specialist subagent per block
+cantus agents             # native Claude Code and Codex block and group specialists
 cantus impact src-orders  # what a change there can reach
 cantus diff               # what your branch changes in the map, for a pull request
 cantus verify --checks-only --check typecheck,tests # run named checks from the project's map
@@ -77,7 +77,7 @@ cantus check              # findings and analysis problems; exits 1 on errors
 
 - **New project mode.** In the live map, "Edit the map" sketches layers, blocks and arrows before there is code ("Describe the project" asks Claude Code for a draft), and "Build the plan" prepares a new worktree whose Claude Code session (its lead) builds the planned blocks in waves, providers first, each through its block's specialist. Over MCP: `sketch_map`.
 - **Work from the map, to the lead of a worktree.** Select blocks, write what should be done, and say where it goes: to the Claude Code session open in this worktree (its *lead*, which gives it to the block's specialist), to the one open in another worktree of the repository, or to a new worktree, which Cantus makes and for which it gives the lines that open a session. The map shows each worktree as working, waiting for you, to review or merged; it does not start agents or follow conversations, and a worktree Cantus made is reviewed and merged or discarded there. Unattended runs, with a gate and a separate verifier, are for the command line: `cantus task`, `cantus plan run`, `cantus verify`.
-- **MCP.** `cantus mcp` serves the tools (`map`, `block_context`, `symbol_context`, `find_api`, `callers`, `call_tree`, `impact`, `diff`, `review_changes`, …). Your own MCP servers (database, CI…) reach unattended tasks by default; `"agent": { "mcp": { "deny": ["jenkins"] } }` in the map refuses the ones you name, and `agent.mcp.specialists` / `agent.mcp.blocks.<id>` take servers away from the block specialists. See the reference.
+- **MCP.** `cantus mcp` serves the tools (`map`, `block_context`, `symbol_context`, `find_api`, `callers`, `call_tree`, `impact`, `diff`, `review_changes`, …). Claude Code includes your MCP servers in unattended tasks by default. In the map, `agent.mcp.deny` restricts those tasks, and `agent.mcp.specialists` or `agent.mcp.blocks.<id>` restrict the specialists. See the reference. The Codex runner defaults to Cantus MCP in read-only mode. Set `CANTUS_CODEX_PROFILE=inherit` for a run to use its configured MCP servers and plugins.
 - **`cantus refine` (experimental).** Claude Code can suggest descriptions, notes and layer assignments for blocks. Review the proposed changes against your project.
 
 ## Benchmarks

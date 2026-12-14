@@ -98,10 +98,12 @@ export function openBrowser(url: string, platform: NodeJS.Platform = process.pla
   }
 }
 
-/** Specialists written by Cantus are already in `.claude/agents` (the person accepted them before). */
-export function hasExportedAgents(root: string): boolean {
+/** The project already has specialists for this runtime. */
+export function hasExportedAgents(root: string, command: "claude" | "codex" = "claude"): boolean {
+  const extension = command === "codex" ? ".toml" : ".md";
   try {
-    return fs.readdirSync(path.join(root, ".claude", "agents")).some((name) => /^(block|group)-.*\.md$/.test(name));
+    return fs.readdirSync(path.join(root, `.${command}`, "agents")).some((name) =>
+      /^(block-|group-|cantus-scope)/.test(name) && name.endsWith(extension));
   } catch {
     return false;
   }

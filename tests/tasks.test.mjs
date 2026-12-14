@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import test from "node:test";
-import { ProjectState, TaskManager, startMapServer } from "../dist/index.js";
+import { ProjectState, TaskManager, exportCodexAgents, startMapServer } from "../dist/index.js";
 import { copyFixture, shopModel } from "./helpers.mjs";
 
 function mappedShop({ git = false } = {}) {
@@ -617,4 +617,31 @@ test("an id a shell could read as more than an id is not offered as a command", 
   const tasks = new TaskManager(new ProjectState(mappedShop()), runner, { policy: () => ({ allow: true }) });
   const done = await tasks.wait(tasks.start({ block: "src-pricing", prompt: "Look", mode: "edit" }).id);
   assert.equal(done.claude, undefined);
+});
+
+
+test("the Codex orchestrator gets its specialists and MCP rules in the task worktree", async () => {
+  const root = mappedShop({ git: true });
+  const modelFile = path.join(root, ".cantus/model.json");
+  const model = JSON.parse(fs.readFileSync(modelFile, "utf8"));
+  model.agent = { mcp: { deny: ["ci"], blocks: { "src-pricing": { deny: ["mcp__repo__merge"] } } } };
+  fs.writeFileSync(modelFile, JSON.stringify(model));
+  const state = new ProjectState(root);
+  exportCodexAgents(state.get().analysis, model);
+  const { runner, runs } = fakeRunner(async function* () {
+    yield { type: "result", ok: true, text: "Delegated and checked." };
+  });
+  runner.capabilities = { provider: "codex", version: "test", monetaryBudget: false, turnLimit: false, toolApproval: false };
+  const task = new TaskManager(state, runner).start({ prompt: "Coordinate the work", orchestrate: true, isolation: "worktree", mode: "edit" });
+  await waitFor(() => task.status !== "running", "the task to finish");
+  assert.equal(task.status, "done", JSON.stringify(task.events));
+  const request = runs[0].request;
+  assert.notEqual(request.cwd, root);
+  assert.match(request.prompt, /Subagents you can delegate to: .*block-src-pricing/);
+  assert.match(request.prompt, /Use Codex's native subagent tools/);
+  assert.deepEqual(request.mcpDenyRules, ["mcp__ci", "mcp__repo__merge"]);
+  const relative = ".codex/agents/block-src-pricing.toml";
+  assert.deepEqual(fs.readFileSync(path.join(request.cwd, relative)), fs.readFileSync(path.join(root, relative)));
+  assert.ok(task.worktree.carried.includes(relative));
+  assert.ok(!task.changedFiles.includes(relative));
 });

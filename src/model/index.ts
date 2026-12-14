@@ -230,6 +230,12 @@ export interface McpAccess {
   blocks?: Record<string, { deny?: string[] }>;
 }
 
+/** All restrictions that a Codex parent and its specialists must respect. */
+export function mcpDenyRules(access: McpAccess | undefined): string[] {
+  return [...new Set([...(access?.deny ?? []), ...(access?.specialists?.deny ?? []),
+    ...Object.values(access?.blocks ?? {}).flatMap((scope) => scope?.deny ?? [])].map(mcpRule))];
+}
+
 /** The permission rule for an `mcp.deny` entry: `jenkins` becomes `mcp__jenkins`, which covers all of that server's tools. */
 export function mcpRule(entry: string): string {
   const name = entry.trim().replace(/__$/, "");
