@@ -21,14 +21,14 @@ For a focused check after building:
 node --test tests/init.test.mjs
 ```
 
-For manual testing, run `node /absolute/path/to/cantus/dist/cli.js init` inside a disposable project. `init --dry-run --no-serve` previews setup; `init --yes --no-serve` writes the map and accepts generated notes. Tasks that use an agent require that agent's own installation and authentication.
+For manual testing, run `node /absolute/path/to/cantus/dist/cli.js init` inside a disposable project. `init --dry-run --no-serve` previews setup; `init --yes --no-serve` writes the map and accepts generated Claude Code specialists when available. Tasks that use an agent require that agent's own installation and authentication.
 
 ## Pull requests
 
 - Keep one concrete problem per PR. Explain the trigger, resulting behavior and relevant limitations.
 - Add a regression test for a behavior fix. Run the checks relevant to the change and the full suite before proposing a release.
 - Record the commands, Node version, operating system and results. GitHub Actions minutes are currently exhausted: a missing CI run is not evidence that checks passed or failed.
-- Check the nearest `AGENTS.md` before editing a block. Preserve generated markers and user-written notes.
+- Follow any hand-written project instructions. Use `block_context` and `call_tree` for current code context.
 - Keep CLI messages and code in English. Existing maintainer guides are in Italian; update the relevant guide when behavior changes.
 - Plugin file changes require a plugin version increase and an updated version record; `tests/plugin-version.test.mjs` checks this.
 

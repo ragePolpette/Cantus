@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs Cantus on a project and collects what is needed to judge the result.
 # Usage: scripts/collect-report.sh <project-dir> [report-dir]
-# It writes .cantus/ in the project and AGENTS.md notes in its folders: run it on a branch.
+# It writes .cantus/ and Claude Code specialists in the project: run it on a branch.
 set -u
 CANTUS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="$(cd "${1:?Usage: collect-report.sh <project-dir> [report-dir]}" && pwd)"
@@ -61,9 +61,7 @@ timed_json check-json $AF check --json -C "$PROJECT"
 timed check-strict $AF check --strict -C "$PROJECT"
 cp "$PROJECT/.cantus/analysis.log" "$REPORT/analysis.log" 2>/dev/null
 
-step "Notes, subagents, view"
-timed notes $AF notes -C "$PROJECT"
-cp "$PROJECT/AGENTS.md" "$REPORT/root-AGENTS.md" 2>/dev/null || cp "$PROJECT/CLAUDE.md" "$REPORT/root-CLAUDE.md" 2>/dev/null
+step "Subagents and view"
 timed agents $AF agents -C "$PROJECT"
 timed view $AF view -C "$PROJECT" --out "$REPORT/view.html"
 
@@ -114,7 +112,7 @@ if [ ! -f "$REPORT/NOTE.md" ]; then cat >"$REPORT/NOTE.md" <<'NOTE'
 
 ## Claude Code con il plugin
 - Il contesto di inizio sessione e quello prima delle modifiche sono arrivati? Utili o rumore?
-- Claude ha usato block_context / find_api / callers da solo?
+- Claude ha usato block_context / find_api / callers / call_tree da solo?
 - Ha riscritto qualcosa che esisteva già?
 
 ## Task dalla mappa / cantus task

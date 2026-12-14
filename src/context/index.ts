@@ -425,6 +425,8 @@ export interface RenderOptions {
    * to the tool that lists the rest, and as a last resort the text is cut.
    */
   maxTokens?: number;
+  /** Include indexed calls and references. Automatic task prompts opt out. */
+  includeRelationships?: boolean;
   /** List the names of every other export of the neighbors too, not only how many there are. */
   fullNeighbors?: boolean;
   /** Give the declaration files of the blocks it uses whole, whatever their size (by default, past ~4k tokens, only what the scope uses). */
@@ -490,6 +492,7 @@ function capped<T>(items: T[], cap: number | undefined): { shown: T[]; more: num
 }
 
 function renderBriefing(pack: ContextPack, options: RenderOptions, caps?: Caps): string {
+  const includeRelationships = options.includeRelationships ?? true;
   const inline = options.inlineSources ?? pack.ownedTokens <= INLINE_SOURCE_BUDGET;
   const tiered = !options.neighborFiles && pack.contractTokens > NEIGHBOR_FILES_TOKENS;
   const lines: string[] = [];
@@ -507,7 +510,7 @@ function renderBriefing(pack: ContextPack, options: RenderOptions, caps?: Caps):
       const description = member.description ? ` — ${member.description.split("\n")[0]}` : "";
       lines.push(`- ${member.name} (\`${member.id}\`, ${member.layer}): ${member.include.map((p) => `\`${p}\``).join(", ")}${description}`);
     }
-    if (pack.group.internal.length > 0) {
+    if (includeRelationships && pack.group.internal.length > 0) {
       lines.push("", "Inside the group:");
       for (const dep of pack.group.internal) lines.push(`- \`${dep.from}\` uses \`${dep.to}\`: ${dep.symbols.map((s) => `\`${s}\``).join(", ")}`);
     }
@@ -517,35 +520,38 @@ function renderBriefing(pack: ContextPack, options: RenderOptions, caps?: Caps):
   lines.push("");
   lines.push(`- This ${unit}'s files are under ${block.include.map((p) => `\`${p}\``).join(", ")}. Keep changes here when you can; if the task needs work in another block, say so or hand it to that block's agent.`);
   if (pack.allowedDependencies.length > 0) {
-    lines.push(`- On the map, this ${unit} depends on: ${pack.allowedDependencies.map((b) => `${b.name} (\`${b.id}\`)`).join(", ")}. Use their APIs below.`);
+    lines.push(`- On the map, this ${unit} depends on: ${pack.allowedDependencies.map((b) => `${b.name} (\`${b.id}\`)`).join(", ")}.${includeRelationships ? " Use their APIs below." : ""}`);
   } else {
     lines.push(`- On the map, this ${unit} depends on no other block.`);
   }
-  lines.push("- Use other blocks through their public API (below) rather than their internals.");
-  lines.push(`- Reuse before you write: check the APIs below and search the whole project with \`find_api\` before adding a helper. If what you need lives in a block this ${unit} does not use yet, using it is fine: the map will follow.`);
+  lines.push("- Use the public API when working with other blocks.");
+  lines.push(`- Reuse before you write: search the whole project with \`find_api\` before adding a helper. If what you need lives in a block this ${unit} does not use yet, using it is fine: the map will follow.`);
   if (pack.dependents.length > 0) {
-    lines.push(`- Other blocks rely on this ${unit}'s API (see Callers). Keep it backward compatible, or update the call sites listed there in the same change.`);
+    lines.push(includeRelationships
+      ? `- Other blocks rely on this ${unit}'s API (see Callers). Keep it backward compatible, or update the call sites listed there in the same change.`
+      : `- Query \`callers\` before changing this ${unit}'s public API. Use \`call_tree\` to follow transitive calls.`);
   }
   if (pack.externalPackages.length > 0) {
     lines.push(`- External packages already in use here: ${pack.externalPackages.map((p) => `\`${p}\``).join(", ")}.`);
   }
-  lines.push(...externalLines(pack.externalRefs, unit), ...externalUseLines(pack.externalRefs, pack.externalUses));
-  if (pack.httpEndpoints.length > 0) {
+  lines.push(...externalLines(pack.externalRefs, unit));
+  if (includeRelationships) lines.push(...externalUseLines(pack.externalRefs, pack.externalUses));
+  if (includeRelationships && pack.httpEndpoints.length > 0) {
     const calls = capped(pack.httpEndpoints, caps?.httpCalls);
     lines.push(`- Backend endpoints this ${unit} calls over HTTP (fetch, ajax, XHR; \`{…}\` is a part built at run time): ${calls.shown.map((endpoint) => `\`${endpoint}\``).join(", ")}${calls.more ? `, … ${calls.more} more` : ""}.`);
   }
   if (pack.endpoints.length > 0) {
     const shown = pack.endpoints.slice(0, 40).map((endpoint) => `\`${endpoint}\``).join(", ");
-    lines.push(`- HTTP endpoints this ${unit} serves (C#): ${shown}${pack.endpoints.length > 40 ? `, … (${pack.endpoints.length})` : ""}. The front-end calls that reach them are listed under Callers: change a route, a verb or a parameter together with them. \`trace\` with a route gives the signature, the UriTemplate and the BodyStyle.`);
+    lines.push(`- HTTP endpoints this ${unit} serves (C#): ${shown}${pack.endpoints.length > 40 ? `, … (${pack.endpoints.length})` : ""}. \`trace\` with a route gives the signature, the UriTemplate, the BodyStyle and the front-end calls that reach it.`);
   }
   if (pack.scriptFiles > 0) {
-    lines.push(`- ${pack.scriptFiles} file(s) here are classic scripts: they share the page's global scope, so their top-level functions and variables are the API other files call (see Callers). Renaming one breaks every page that loads it.`);
+    lines.push(`- ${pack.scriptFiles} file(s) here are classic scripts: they share the page's global scope, so their top-level functions and variables are the API other files call. Renaming one breaks every page that loads it.`);
   }
-  if (pack.loadedBy.length > 0) {
+  if (includeRelationships && pack.loadedBy.length > 0) {
     const shown = pack.loadedBy.slice(0, 12).map((page) => `\`${page}\``).join(", ");
     lines.push(`- Loaded by ${pack.loadedBy.length} page(s) with <script> tags: ${shown}${pack.loadedBy.length > 12 ? ", …" : ""}.`);
   }
-  if (pack.dynamicHttpCalls > 0) {
+  if (includeRelationships && pack.dynamicHttpCalls > 0) {
     lines.push(`- ${pack.dynamicHttpCalls} more HTTP call(s) here build their whole URL at run time: search the code before assuming an endpoint is unused.`);
   }
 
@@ -554,42 +560,44 @@ function renderBriefing(pack: ContextPack, options: RenderOptions, caps?: Caps):
   if (common.length) lines.push("", "## Shared notes", "", "Written by the team for every agent working on this project.", ...renderDocs(common));
   if (assigned.length) lines.push("", `## Notes for this ${unit}`, "", `Written by the team for whoever works on this ${unit}: they come before what the code alone suggests.`, ...renderDocs(assigned));
 
-  lines.push("");
-  lines.push("## Neighbor contracts");
-  if (pack.neighbors.length === 0) lines.push("", "None.");
-  if (options.neighborSummary && pack.neighbors.length > 0) {
-    lines.push("", "Signatures of what this " + unit + " uses are not repeated here: `find_api` gives them.", "");
-    for (const neighbor of pack.neighbors) lines.push(`- ${neighbor.block.name} (\`${neighbor.block.id}\`, ${neighbor.block.layer}): ${neighbor.symbols.length > 0 ? `uses ${neighbor.symbols.length} of its exports` : neighbor.declaredOnly ? "declared in the model, not used yet" : "no export used"}`);
-  }
-  for (const neighbor of options.neighborSummary ? [] : pack.neighbors) {
+  if (includeRelationships) {
     lines.push("");
-    const used = neighbor.symbols.length > 0 ? ` — you currently use: ${neighbor.symbols.map((s) => `\`${s}\``).join(", ")}` : "";
-    const planned = neighbor.declaredOnly ? " — declared in the model, not used yet" : "";
-    lines.push(`### ${neighbor.block.name} (\`${neighbor.block.id}\`, ${neighbor.block.layer})${used}${planned}`);
-    if (caps) {
-      // Compact: the signatures the scope uses, not whole declaration files.
-      if (neighbor.used.length > 0) lines.push("", ...neighbor.used.map(apiLine));
-      lines.push(...endpointLines(neighbor.endpoints));
-      const rest = neighbor.declarations.length + neighbor.otherExports.length;
-      if (rest > 0) lines.push("", `The rest of its API: \`find_api\` with \`block: "${neighbor.block.id}"\`.`);
-      continue;
+    lines.push("## Neighbor contracts");
+    if (pack.neighbors.length === 0) lines.push("", "None.");
+    if (options.neighborSummary && pack.neighbors.length > 0) {
+      lines.push("", "Signatures of what this " + unit + " uses are not repeated here: `find_api` gives them.", "");
+      for (const neighbor of pack.neighbors) lines.push(`- ${neighbor.block.name} (\`${neighbor.block.id}\`, ${neighbor.block.layer}): ${neighbor.symbols.length > 0 ? `uses ${neighbor.symbols.length} of its exports` : neighbor.declaredOnly ? "declared in the model, not used yet" : "no export used"}`);
     }
-    if (tiered && (neighbor.used.length > 0 || neighbor.endpoints.length > 0)) {
-      lines.push(...tieredNeighborLines(neighbor, !!options.fullNeighbors));
-      continue;
-    }
-    for (const decl of neighbor.declarations) {
-      lines.push("", `\`${decl.file}\``, "```" + declarationFence(decl.file), decl.text || "// no exported declarations", "```");
-    }
-    if (neighbor.otherExports.length > 0) {
-      const files = new Map<string, string[]>();
-      for (const entry of neighbor.otherExports) files.set(entry.file, [...(files.get(entry.file) ?? []), entry.name]);
-      const where = `\`find_api\` with \`block: "${neighbor.block.id}"\``;
-      if (options.fullNeighbors) {
-        lines.push("", `${neighbor.declarations.length > 0 ? "Also exported" : "Exported"} by that block (names only; signatures with ${where}):`);
-        for (const [file, names] of files) lines.push(`- \`${file}\`: ${[...new Set(names)].map((name) => `\`${name}\``).join(", ")}`);
-      } else {
-        lines.push("", `${neighbor.declarations.length > 0 ? "Also" : "It"} exports ${neighbor.otherExports.length} more in ${files.size} file(s), not shown: ${where} lists them with their signatures.`);
+    for (const neighbor of options.neighborSummary ? [] : pack.neighbors) {
+      lines.push("");
+      const used = neighbor.symbols.length > 0 ? ` — you currently use: ${neighbor.symbols.map((s) => `\`${s}\``).join(", ")}` : "";
+      const planned = neighbor.declaredOnly ? " — declared in the model, not used yet" : "";
+      lines.push(`### ${neighbor.block.name} (\`${neighbor.block.id}\`, ${neighbor.block.layer})${used}${planned}`);
+      if (caps) {
+        // Compact: the signatures the scope uses, not whole declaration files.
+        if (neighbor.used.length > 0) lines.push("", ...neighbor.used.map(apiLine));
+        lines.push(...endpointLines(neighbor.endpoints));
+        const rest = neighbor.declarations.length + neighbor.otherExports.length;
+        if (rest > 0) lines.push("", `The rest of its API: \`find_api\` with \`block: "${neighbor.block.id}"\`.`);
+        continue;
+      }
+      if (tiered && (neighbor.used.length > 0 || neighbor.endpoints.length > 0)) {
+        lines.push(...tieredNeighborLines(neighbor, !!options.fullNeighbors));
+        continue;
+      }
+      for (const decl of neighbor.declarations) {
+        lines.push("", `\`${decl.file}\``, "```" + declarationFence(decl.file), decl.text || "// no exported declarations", "```");
+      }
+      if (neighbor.otherExports.length > 0) {
+        const files = new Map<string, string[]>();
+        for (const entry of neighbor.otherExports) files.set(entry.file, [...(files.get(entry.file) ?? []), entry.name]);
+        const where = `\`find_api\` with \`block: "${neighbor.block.id}"\``;
+        if (options.fullNeighbors) {
+          lines.push("", `${neighbor.declarations.length > 0 ? "Also exported" : "Exported"} by that block (names only; signatures with ${where}):`);
+          for (const [file, names] of files) lines.push(`- \`${file}\`: ${[...new Set(names)].map((name) => `\`${name}\``).join(", ")}`);
+        } else {
+          lines.push("", `${neighbor.declarations.length > 0 ? "Also" : "It"} exports ${neighbor.otherExports.length} more in ${files.size} file(s), not shown: ${where} lists them with their signatures.`);
+        }
       }
     }
   }
@@ -604,20 +612,22 @@ function renderBriefing(pack: ContextPack, options: RenderOptions, caps?: Caps):
     if (others.more) lines.push(`- … ${others.more} more (the \`map\` tool lists every block)`);
   }
 
-  lines.push("");
-  lines.push("## Dependents");
-  if (pack.dependents.length === 0) lines.push("", `No other block imports this ${unit}.`);
-  const dependents = capped(pack.dependents, caps?.dependents);
-  for (const dependent of dependents.shown) {
-    const symbols = capped(dependent.symbols, caps ? 12 : undefined);
-    const files = capped(dependent.files, caps ? 8 : undefined);
-    lines.push("", `- ${dependent.block.name} (\`${dependent.block.id}\`) uses ${symbols.shown.map((s) => `\`${s}\``).join(", ")}${symbols.more ? `, … ${symbols.more} more` : ""} from ${files.shown.map((f) => `\`${f}\``).join(", ")}${files.more ? `, … ${files.more} more` : ""}`);
-  }
-  if (dependents.more) lines.push("", `- … ${dependents.more} more blocks (\`callers\` with \`block: "${pack.block.id}"\` lists every call site)`);
+  if (includeRelationships) {
+    lines.push("");
+    lines.push("## Dependents");
+    if (pack.dependents.length === 0) lines.push("", `No other block imports this ${unit}.`);
+    const dependents = capped(pack.dependents, caps?.dependents);
+    for (const dependent of dependents.shown) {
+      const symbols = capped(dependent.symbols, caps ? 12 : undefined);
+      const files = capped(dependent.files, caps ? 8 : undefined);
+      lines.push("", `- ${dependent.block.name} (\`${dependent.block.id}\`) uses ${symbols.shown.map((s) => `\`${s}\``).join(", ")}${symbols.more ? `, … ${symbols.more} more` : ""} from ${files.shown.map((f) => `\`${f}\``).join(", ")}${files.more ? `, … ${files.more} more` : ""}`);
+    }
+    if (dependents.more) lines.push("", `- … ${dependents.more} more blocks (\`callers\` with \`block: "${pack.block.id}"\` lists every call site)`);
 
-  if (pack.callers.length > 0) {
-    lines.push("", "## Callers of your API", "", "Code in other blocks that uses your exports. Changing a signature here means updating these call sites.");
-    for (const line of renderCallers(pack.callers)) lines.push(line);
+    if (pack.callers.length > 0) {
+      lines.push("", "## Callers of your API", "", "Code in other blocks that uses your exports. Changing a signature here means updating these call sites.");
+      for (const line of renderCallers(pack.callers)) lines.push(line);
+    }
   }
 
   if (pack.changesWith.length > 0) {
@@ -705,6 +715,8 @@ const CALLER_LINES = 80;
 const TEST_FILES_SHOWN = 5;
 
 export interface CallerRenderOptions {
+  /** Stop after this many lines. Paginated callers already have a size bound. */
+  maxLines?: number;
   /** Caller files listed for each symbol before "… N more" (default 8). */
   perSymbol?: number;
   /** `summary` (default): call sites in test files are counted on one line; `full`: listed like the rest. */
@@ -722,7 +734,7 @@ export function renderCallers(callers: CallSite[], options: CallerRenderOptions 
   for (const site of distinctCalls(callers)) bySymbol.set(site.symbol, [...(bySymbol.get(site.symbol) ?? []), site]);
   const lines: string[] = [];
   for (const [symbol, sites] of [...bySymbol.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (lines.length >= CALLER_LINES) {
+    if (lines.length >= (options.maxLines ?? CALLER_LINES)) {
       lines.push(`- … more symbols with callers (use the callers tool)`);
       break;
     }

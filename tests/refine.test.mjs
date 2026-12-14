@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { analyze, applyRefinement, blocksToRefine, buildContextPack, describeNotes, describeRefinement, parseRefinement, refineBatches, refinePrompt, renderContextPrompt, requestRefinement, writeNotes } from "../dist/index.js";
+import { analyze, applyRefinement, blocksToRefine, buildContextPack, describeRefinement, parseRefinement, refineBatches, refinePrompt, renderContextPrompt, requestRefinement } from "../dist/index.js";
 import { copyFixture, shopModel } from "./helpers.mjs";
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
@@ -172,13 +172,10 @@ test("the refining agent reads the project and changes nothing", async () => {
   assert.match(seen.prompt, /### `src-checkout`/);
 });
 
-test("notes reach the block's notes file and its briefing", () => {
+test("refined notes reach the block's briefing", () => {
   const { root, model, analysis } = mapped();
   const refined = applyRefinement(model, analysis, ANSWER, ["src-checkout"]).model;
   const current = analyze(root, { model: refined });
-  writeNotes(current, refined);
-  const notes = fs.readFileSync(path.join(root, "src/checkout/AGENTS.md"), "utf8");
-  assert.match(notes, /Turns a cart into a paid order\.\n\nHow to work here:\n- The cart total is computed in cart\.ts only\. \(`src\/checkout\/cart\.ts`\)/);
   const briefing = renderContextPrompt(buildContextPack(current, "src-checkout", refined), { root });
   assert.match(briefing, /How to work here:\n- The cart total is computed in cart\.ts only\./);
 });
@@ -313,15 +310,10 @@ test("a rename keeps the prefix of the sibling blocks, and the prompt names the 
   assert.match(refinePrompt(analysis, fresh, ["src-checkout"]), /language of the project's comments and docs/);
 });
 
-test("refine rewrites the notes of the blocks it refined only, and says which files are new", () => {
-  const { root, analysis, model } = mapped();
-  writeNotes(analysis, model); // the project opted in: the root pointer carries the markers
-  const before = fs.readdirSync(path.join(root, "src/db")).includes("AGENTS.md");
-  assert.equal(before, true);
-  fs.rmSync(path.join(root, "src/pricing/AGENTS.md"));
+test("refine does not create per-block Markdown", () => {
+  const { root } = mapped();
   const run = spawnSync(process.execPath, [cli, "refine", "src-checkout,src-pricing", "-C", root, "--runner", runnerModule({ blocks: [{ id: "src-checkout", description: "Turns a cart into a paid order." }, { id: "src-pricing", description: "Prices and discounts." }] })], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stderr, /Notes: 2 updated \(src\/checkout\/AGENTS\.md, AGENTS\.md\), 1 created \(src\/pricing\/AGENTS\.md\)/);
-  assert.doesNotMatch(run.stderr, /src\/db/);
-  assert.equal(describeNotes({ written: ["a/AGENTS.md", "b/AGENTS.md"], created: ["b/AGENTS.md"], unchanged: [], skipped: [] }), "1 updated (a/AGENTS.md), 1 created (b/AGENTS.md)");
+  assert.ok(!fs.existsSync(path.join(root, "AGENTS.md")));
+  assert.ok(!fs.existsSync(path.join(root, "src/pricing/AGENTS.md")));
 });

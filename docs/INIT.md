@@ -10,7 +10,7 @@ Su un progetto nuovo, puoi lanciare a mano, con `-C <cartella>` quando non è ne
 2. `cantus check -C <progetto>`: confronta codice e mappa; esce 1 se ci sono errori.
 3. `cantus serve -C <progetto>`: la mappa live su `http://127.0.0.1:4321` (prossima porta libera). **Non apre il browser**; l'indirizzo va copiato.
 
-In più, per chi usa un agente: `cantus notes`, `cantus agents`, registrare l'MCP (`claude mcp add --scope project cantus -- node /percorso/dist/cli.js mcp`, oppure il blocco `[mcp_servers.cantus]` di Codex) o installare il plugin. Sono sei-otto comandi da conoscere, con percorsi assoluti, prima di vedere la mappa.
+In più, per chi usa un agente: `cantus agents`, registrare l'MCP (`claude mcp add --scope project cantus -- node /percorso/dist/cli.js mcp`, oppure il blocco `[mcp_servers.cantus]` di Codex) o installare il plugin. Sono sei-otto comandi da conoscere, con percorsi assoluti, prima di vedere la mappa.
 
 ## Cosa fa `cantus init [-C <progetto>]`
 
@@ -27,13 +27,11 @@ Un solo comando, nell'ordine, **idempotente** (rilanciato non cambia niente di c
 
 **2. Controllo** (= `check`). Stampa il riepilogo (errori, avvisi, informazioni) e le prime tre righe, con rimando a `cantus check --full`. **Non fa fallire `init`**: su un progetto appena mappato i finding sono attesi. Fallisce solo se l'analisi stessa non finisce.
 
-**3. Scritture nel progetto fuori da `.cantus/`: chiede, non le dà per scontate.** Toccano file tracciati e in un progetto grande sono decine di file (con 78 blocchi, 78 note), quindi senza `--yes` si dice quanti e dove e si chiede conferma (in un terminale non interattivo: no, a meno di `--yes`).
-- Note per blocco (= `notes`: `AGENTS.md`, o `CLAUDE.md` se la radice ne ha uno, nelle cartelle dei blocchi, e il puntatore alla radice).
-- Specialisti di Claude Code (= `agents`: `.claude/agents/block-*.md`), solo se `claude` è nel PATH o c'è già una cartella `.claude`.
+**3. Migrazione e specialisti.** Rimuove le sezioni generate da versioni precedenti negli `AGENTS.md` e `CLAUDE.md`, preservando le istruzioni scritte a mano. Se `claude` è nel PATH o c'è una cartella `.claude`, propone gli specialisti in `.claude/agents/`. In un terminale non interattivo serve `--yes` per crearli la prima volta.
 
 **4. Agente: registra l'accesso a Cantus, una volta sola.**
 - **Claude Code.** Se il plugin `cantus` è già installato non registra l'MCP (il plugin ha il suo, due copie duplicano gli strumenti). Se non lo è, stampa i due comandi del plugin (`claude plugin marketplace add ragePolpette/Cantus`, `claude plugin install cantus@cantus`: sono il percorso consigliato, danno anche hook e skill) e, a richiesta (`--mcp`), registra solo l'MCP con `claude mcp add --scope local`, **per l'utente e non in `.mcp.json`**: il comando contiene il percorso assoluto di questa macchina e non va nel repository. `--scope project` solo se lo chiede l'utente.
-- **Codex**, se `codex` è nel PATH: la sua configurazione è globale, quindi un solo progetto per voce. Stampa il blocco `[mcp_servers.cantus]` con `mcp --read-only -C <progetto>` e **non lo scrive**: la configurazione è globale e la modifica la fa la persona.
+- **Codex**, se `codex` è nel PATH: stampa il blocco `[mcp_servers.cantus]` con `mcp --read-only`. Avvia la sessione dalla directory del progetto o del worktree e controlla la root nella risposta MCP. Le query di analisi accettano anche `worktree` per scegliere un altro checkout dello stesso repository. Il runner Codex integrato fissa il percorso al worktree del task.
 - Il comando registrato è quello con cui è partito `init` (percorso di `dist/cli.js` o `cantus` se è nel PATH). Finché non c'è npm questo è il pezzo più fragile; i test lo coprono con un percorso con spazi e, su Windows, con `claude.exe`/`codex.cmd`.
 
 **5. Apre la mappa live.** Avvia `serve` (come `cantus serve`, resta in primo piano, Ctrl+C per fermarlo), stampa l'indirizzo **e apre il browser** quando c'è un terminale interattivo. Se per quel progetto c'è già un server vivo (`.cantus/serve.json` con un processo attivo) non ne avvia un secondo: stampa l'indirizzo di quello. `--no-serve` salta il passo (per script e CI).

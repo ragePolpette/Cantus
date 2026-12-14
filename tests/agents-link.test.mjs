@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { agentsFolderOutside, analyze, ensureAgentsFolder, exportClaudeAgents } from "../dist/index.js";
+import { agentsFolderOutside, analyze, ensureAgentsFolder, exportClaudeAgents, exportCodexAgents } from "../dist/index.js";
 import { copyFixture, shopModel } from "./helpers.mjs";
 
 const link = (target, at) => fs.symlinkSync(target, at, process.platform === "win32" ? "junction" : "dir");
@@ -34,4 +34,16 @@ test("a .claude/agents link to somewhere outside is blocked too, and a real fold
   assert.equal(agentsFolderOutside(root), undefined, "a link that stays inside the project is fine");
   assert.ok(exportClaudeAgents(analyze(root, { model: shopModel(), skipGit: true })).written.length > 0);
   assert.equal(agentsFolderOutside(copyFixture("shop")), undefined);
+});
+
+
+test("Codex export leaves a linked agents folder and its contents alone", () => {
+  const root = copyFixture("shop");
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cantus-codex-"));
+  fs.mkdirSync(path.join(root, ".codex"));
+  link(outside, path.join(root, ".codex", "agents"));
+  const result = exportCodexAgents(analyze(root, { model: shopModel(), skipGit: true }));
+  assert.match(result.blocked, /symlink or junction/);
+  assert.deepEqual(result.written, []);
+  assert.deepEqual(fs.readdirSync(outside), []);
 });

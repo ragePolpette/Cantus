@@ -230,6 +230,12 @@ export interface McpAccess {
   blocks?: Record<string, { deny?: string[] }>;
 }
 
+/** All restrictions that a Codex parent and its specialists must respect. */
+export function mcpDenyRules(access: McpAccess | undefined): string[] {
+  return [...new Set([...(access?.deny ?? []), ...(access?.specialists?.deny ?? []),
+    ...Object.values(access?.blocks ?? {}).flatMap((scope) => scope?.deny ?? [])].map(mcpRule))];
+}
+
 /** The permission rule for an `mcp.deny` entry: `jenkins` becomes `mcp__jenkins`, which covers all of that server's tools. */
 export function mcpRule(entry: string): string {
   const name = entry.trim().replace(/__$/, "");
@@ -319,8 +325,9 @@ export function isModelName(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._:\-[\]]{0,99}$/.test(value);
 }
 
-export function loadModel(root: string): ArchModel | undefined {
-  const file = modelPath(root);
+export function loadModel(root: string, options: { allowLegacy?: boolean } = {}): ArchModel | undefined {
+  const current = modelPath(root);
+  const file = options.allowLegacy && !fs.existsSync(current) ? path.join(root, LEGACY_MODEL_DIR, MODEL_FILE) : current;
   if (!fs.existsSync(file)) return undefined;
   if (fs.statSync(file).size > 4 * 1024 * 1024) throw new Error(`Invalid ${path.relative(root, file)}: model exceeds 4 MiB.`);
   const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));

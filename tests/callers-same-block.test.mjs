@@ -60,21 +60,14 @@ test("a filter by file does not count what it filtered out as left out", () => {
   assert.ok(!answer.notes.some((note) => /more call site/.test(note)));
 });
 
-test("the hook before an edit lists every caller when the blocks are inferred, and counts the rest when they are saved", () => {
-  const inferredRoot = project();
-  writeProjectIndex(inferredRoot, analyze(inferredRoot, { skipGit: true }));
-  const edit = (root) => handleHook("pre-edit", { tool_input: { file_path: path.join(root, "lib/util.ts") }, cwd: root }, root)?.hookSpecificOutput.additionalContext ?? "";
-  const inferred = edit(inferredRoot);
-  assert.match(inferred, /lib\/page\.ts:2/);
-  assert.match(inferred, /app\/main\.ts:2/);
-
-  const savedRoot = project();
-  const model = savedMap;
-  writeProjectIndex(savedRoot, analyze(savedRoot, { model, skipGit: true }), model);
-  const saved = edit(savedRoot);
-  assert.match(saved, /app\/main\.ts:2/);
-  assert.doesNotMatch(saved, /lib\/page\.ts/);
-  assert.match(saved, /1 call site\(s\) in other files of this block, not listed/);
+test("the hook before an edit points to the query without injecting callers", () => {
+  for (const model of [undefined, savedMap]) {
+    const root = project();
+    writeProjectIndex(root, analyze(root, { model, skipGit: true }), model);
+    const output = handleHook("pre-edit", { tool_input: { file_path: path.join(root, "lib/util.ts") }, cwd: root }, root);
+    assert.match(output.hookSpecificOutput.additionalContext, /query `callers`/);
+    assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /lib\/page\.ts|app\/main\.ts/);
+  }
 });
 
 test("the hook after an edit reports a broken caller in the same block when the blocks are inferred", () => {
@@ -83,7 +76,7 @@ test("the hook after an edit reports a broken caller in the same block when the 
   fs.writeFileSync(path.join(root, "lib/util.ts"), "export function slug(text: string, sep: string): string {\n  return text + sep;\n}\n");
   const after = handleHook("post-edit", { tool_input: { file_path: path.join(root, "lib/util.ts") }, cwd: root }, root)?.hookSpecificOutput.additionalContext ?? "";
   assert.match(after, /slug changed its declaration/);
-  assert.match(after, /lib\/page\.ts:2/);
+  assert.doesNotMatch(after, /lib\/page\.ts|app\/main\.ts/);
 });
 
 test("the diff counts a caller in the same block when the blocks are inferred, and says so", async () => {

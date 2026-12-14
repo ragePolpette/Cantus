@@ -62,11 +62,11 @@ test("the hook after an edit stays quiet for a body, even in a class declared in
   assert.equal(edit(root, ORDERS.replace("public void Save() { }", "public void Save() { }\n public void Fresh() { }")), "", "a member added to a class breaks nobody");
 });
 
-test("the hook names the member that changed and lists only the files that use it", () => {
+test("the hook names the changed member when indexed references exist", () => {
   const root = project();
   writeProjectIndex(root, analyze(root, { skipGit: true }));
   const said = edit(root, ORDERS.replace("Count(int a)", "Count(int a, int b)"));
-  assert.match(said, /Orders: changed: Count; other blocks use it here: Api\/Controller\.cs:6/);
+  assert.match(said, /Orders: changed: Count; the changed members have indexed external references/);
   assert.doesNotMatch(said, /changed its declaration/);
   assert.equal(edit(root, ORDERS.replace("Save()", "Save(int q)")), "", "nobody calls Save");
   assert.match(edit(root, ORDERS.replace("public int Total", "public long Total")), /changed: Total/);

@@ -5,7 +5,7 @@ description: Work on a codebase with the Cantus tools, with or without a saved m
 
 # Working with a Cantus map
 
-The project is split into **blocks** (modules). The Cantus MCP server knows each block's public API, its dependencies, and every call site of its exports. Each block folder has notes (AGENTS.md or CLAUDE.md) that load when you open files there, and each block may have a specialist subagent named `block-<id>`.
+The project is split into **blocks** (modules). The Cantus MCP server knows each block's public API, its dependencies, and every call site of its exports. Each block may have a specialist subagent named `block-<id>`.
 
 ## Without a saved map
 
@@ -23,6 +23,7 @@ Do it yourself, or delegate to that block's `block-<id>` specialist. Either way:
 
 - The briefing lists the block's tests: run them after the change and update them with it.
 - Before writing a helper, call `find_api`: it may already exist in another block.
+- Use `call_tree` to follow callers and callees transitively. Pass a callable name for JavaScript or TypeScript, or a file to follow the indexed file references.
 - Before changing or removing an export, call `callers` and update those call sites in the same change, or keep the old form working. When several blocks may depend on it, `impact` shows which ones a change reaches, directly and through others.
 
 ## Groups of blocks
@@ -44,7 +45,7 @@ You coordinate; block specialists do the work. Don't edit those blocks yourself:
 3. Start independent pieces in parallel: several `block-<id>` (or `group-<id>`) subagents in the same message. Give each the overall goal, its own part, and the exact signatures it provides or relies on.
 4. Run the specialists in the project folder, without `isolation: "worktree"`: the work of a specialist in a worktree stays uncommitted there, and `map`, `block_context` and `review_changes` read the project folder, so they would not see it. Keep the pieces disjoint instead (one block each). For an isolated run, the person asks the map for a new worktree: it makes it and gives the lines that open a session there, and that session is the lead of that worktree (you, in your own worktree).
 5. After each round, read the reports. A specialist that needs something from another block tells you: schedule that as a new piece for the owning block, then let the first one finish.
-6. At the end, run the project's tests, call `check` and `review_changes` (it lists exports changed with the call sites still to update, and files that usually change with the ones you touched), and if the structure changed (new folders, new dependencies) call `update_map` and `update_notes`.
+6. At the end, run the project's tests, call `check` and `review_changes` (it lists exports changed with the call sites still to update, and files that usually change with the ones you touched), and if the structure changed (new folders, new dependencies) call `update_map`.
 
 ### When the work needs a plan, not subagents
 

@@ -34,7 +34,7 @@ test("a specialist in a worktree under .claude/worktrees: callers, and one note 
   const file = path.join(nested, "src/orders/index.ts");
   const first = handleHook("pre-edit", edit(root, nested, file), root).hookSpecificOutput.additionalContext;
   assert.match(first, /another checkout of this repository/);
-  assert.match(first, /- createOrder ← src\/checkout\/index\.ts:11/, "the file is judged by its place in the project, not 'outside every block'");
+  assert.match(first, /call_tree/, "the file is judged by its place in the project, not 'outside every block'");
   const again = handleHook("pre-edit", edit(root, nested, path.join(nested, "src/orders/index.ts")), root);
   assert.equal(again, undefined, "said once per session");
   const other = handleHook("pre-edit", edit(root, nested, path.join(nested, "src/pricing/index.ts")), root);
@@ -47,7 +47,7 @@ test("a sibling worktree and a project inside a repository folder are located to
   const { root, sibling } = shopWithWorktrees("app");
   const out = handleHook("pre-edit", edit(root, sibling, path.join(sibling, "src/orders/index.ts")), root).hookSpecificOutput.additionalContext;
   assert.match(out, /another checkout/);
-  assert.match(out, /- createOrder ← src\/checkout\/index\.ts:11/);
+  assert.match(out, /call_tree/);
   const outside = handleHook("pre-edit", edit(root, sibling, path.join(path.dirname(sibling), "README.md")), root);
   assert.equal(outside, undefined);
 });
@@ -64,6 +64,6 @@ test("after an edit in a worktree: the removed export is judged against the work
   const file = path.join(nested, "src/orders/index.ts");
   fs.writeFileSync(file, "export interface Order { id: string; total: number }\n");
   const out = handleHook("post-edit", edit(root, nested, file), root).hookSpecificOutput.additionalContext;
-  assert.match(out, /- createOrder is no longer exported, but other blocks use it: src\/checkout\/index\.ts:11/);
+  assert.match(out, /- createOrder is no longer exported and has indexed external references/);
   assert.equal(handleHook("post-edit", edit(root, root, path.join(root, "src/orders/index.ts")), root), undefined, "the project's own file is unchanged");
 });

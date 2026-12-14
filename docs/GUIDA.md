@@ -74,8 +74,7 @@ Fallo **prima** di aprire Claude Code nel progetto:
 cd il-tuo-progetto
 cantus analyze --write    # deduce i blocchi dalle cartelle e salva la mappa (.cantus/model.json)
 cantus check              # segnalazioni e problemi incontrati leggendo il codice
-cantus notes              # note per blocco, in AGENTS.md nella cartella di ogni blocco
-cantus agents             # uno specialista Claude Code per blocco, in .claude/agents/
+cantus agents             # specialisti nativi Claude Code e Codex, dalla stessa mappa
 ```
 
 La radice del progetto, per Cantus, è la cartella da cui lanci il comando (o `-C <cartella>`). Se il tuo repository è grande e il codice che ti interessa sta in una sottocartella, lanciali da lì, oppure limita l'analisi con `analysis.include` (vedi [sezione 9](#9-sistemare-la-mappa)).
@@ -84,7 +83,7 @@ Cosa è successo:
 
 - **`.cantus/model.json`** è la mappa: blocchi, frecce, livelli, i nomi e le descrizioni che scrivi tu. Quando rilanci `cantus analyze --write` aggiorna la mappa dal codice e **tiene quello che hai scritto**. I blocchi nuovi arrivano come "non assegnati" a un livello.
 - **`.cantus/analysis.log`** raccoglie tutto quello che l'analisi ha incontrato (errori di sintassi, import che non si risolvono, file non letti). Un file rotto non ferma mai l'analisi.
-- **Le note** (`cantus notes`) sono una sezione generata dentro l'`AGENTS.md` di ogni blocco (o nel suo `CLAUDE.md`, se la cartella ne ha uno con testo tuo). Se il progetto ha un `CLAUDE.md` alla radice, Claude Code non legge nessun `AGENTS.md`: Cantus crea in ogni cartella un `CLAUDE.md` di una riga (`@AGENTS.md`) che lo importa, così le note stanno in un posto solo e le vedono sia Claude Code sia Codex. Quello che scrivi tu fuori dai marcatori non viene toccato. Claude Code e Codex le caricano solo quando lavorano in quella cartella.
+- **Le chiamate** si consultano via MCP con `call_tree`. Per JavaScript e TypeScript passa `symbol` e scegli `direction` tra `callers`, `callees` e `both`. Senza `depth` la visita prosegue fino al termine del grafo statico, con risposta paginata. Con il solo `file` puoi seguire i riferimenti tra file anche per gli altri linguaggi analizzati.
 - **Gli specialisti** sono sotto-agenti `block-<id>`, ognuno col briefing del proprio blocco. `cantus analyze --write` crea anche la cartella `.claude/agents`: serve che esista **prima** dell'avvio della sessione, perché Claude Code carichi a caldo gli specialisti scritti dopo.
 
 **Cosa mettere in git.** `.cantus/model.json` e le note sì, se la squadra deve condividerli; `.cantus/cache/` e `.cantus/*.log` no (si ricostruiscono, e altrimenti contano come lavoro non committato). Cantus scrive da solo `.cantus/.gitignore` (`cache/`, `runs/`, `*.log`, `*.html`) la prima volta che salva qualcosa di ricostruibile; se il file c'è già non lo tocca. Se il tuo repository tracciava già la cache, `check` segnala `tracked-cache` con il comando per smettere (`git rm -r --cached .cantus/cache .cantus/runs`): senza, due worktree che si uniscono vanno in conflitto su quei file.
@@ -219,6 +218,8 @@ cantus task --all "Allinea i messaggi d'errore" --worktree
 
 Per script e CI. Una politica risponde al posto tuo: piano e strumenti di lettura approvati; modifiche dentro l'ambito consentite (e test e documenti che nessun blocco possiede); shell limitata al comando di verifica; i tuoi server MCP consentiti salvo `"agent": { "mcp": { "deny": [...] } }`; ogni altro strumento rifiutato. Le modifiche ad altri blocchi, ai manifesti e ai sorgenti senza blocco sono rifiutate e l'agente riferisce cosa serve lì. Progressi su stderr, relazione su stdout, tutta l'esecuzione in `.cantus/runs/<id>.json`; codice di uscita 1 se fallisce, è bloccato o `--merge` non riesce. `--all` dà a Claude Code la mappa e lo fa delegare agli specialisti `block-<id>` (`cantus agents`). La sessione parte con l'SDK (predefinito) o con `claude -p` (`claude-cli`, provato solo in parte, usa il login del tuo `claude`).
 
+Con `--runner codex`, la sessione principale usa gli specialisti in `.codex/agents/` e raccoglie i risultati. Il runner collega al worktree del task il solo MCP Cantus in lettura. Avvia il comando con `CANTUS_CODEX_PROFILE=inherit` per usare anche gli MCP e i plugin abilitati in Codex. Il profilo `inherit` si ferma se la mappa contiene regole `agent.mcp` che Codex non può applicare ai singoli specialisti. Nella sessione interattiva imposta i limiti MCP sul padre prima di delegare.
+
 **Il cancello.** A fine lavoro Cantus lancia da sé il comando di verifica (`--verify`, poi il controllo con nome, poi `agent.verifyCommand`) nella cartella dove l'agente ha lavorato e decide dall'exit code: 0 → `done`, altrimenti (o se non parte, o supera dieci minuti) → `blocked`, con comando, exit code e coda dell'output nel record. L'agente non può segnare da solo che i test passano. Un compito bloccato in worktree tiene il lavoro sul suo ramo: non si unisce, solo si scarta o si sistema a mano. `--no-gate` salta il controllo.
 
 **Ritentativi.** Se il controllo è rosso, Cantus rimanda l'agente al lavoro in una sessione nuova nella stessa cartella, con il compito originale, l'output del controllo e il divieto di cambiare il controllo o indebolire i test: fino a `--retries <n>` volte (0-5; `agent.retries`, altrimenti 2). Si ferma prima se torna lo stesso errore, se il budget (`--budget`, unico per tutti i giri) è finito o se una sessione finisce in errore. `attempts` e `blockReason` nel record dicono com'è andata.
@@ -323,7 +324,7 @@ Nel briefing prima vengono i documenti comuni, poi quelli del blocco o del grupp
 
 **Note di dominio scritte a mano.** Se vuoi una nota per un blocco o un gruppo, scrivi tu il file Markdown, per esempio `.cantus/domain/src-pricing.md`, e dai a Cantus l'indice in uno di questi modi, tutti verificati: nel pannello **Documenti** della mappa (la cartella `.cantus/domain` è l'unica con il punto che l'elenco dei file offre; da lì assegni, leggi e modifichi la nota), da riga di comando `cantus doc add .cantus/domain/src-pricing.md --block src-pricing` (o `--group <id>`, o `--common` per tutti), oppure con lo strumento `assign_doc` del capo. `cantus docs` elenca dove va ogni documento; `cantus doc remove <percorso>` o `unassign_doc` lo toglie dal blocco **senza cancellare il file**. Il briefing del blocco la porta sotto «Notes for this block» e `cantus notes` non la tocca.
 
-**Note a mano.** Nelle `AGENTS.md` dei blocchi scrivi liberamente fuori dai marcatori `cantus:start` / `cantus:end`; la sezione generata è deterministica, quindi cambia in git solo quando cambia il codice.
+**Migrazione.** `cantus notes` rimuove le sezioni che le vecchie versioni generavano negli `AGENTS.md` e `CLAUDE.md`. Le istruzioni scritte a mano restano disponibili.
 
 ## 10. Capire i problemi segnalati
 

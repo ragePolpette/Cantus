@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ProjectState, startMapServer } from "../dist/index.js";
+import { NOTES_END, NOTES_START, ProjectState, startMapServer } from "../dist/index.js";
 import { copyFixture, shopModel } from "./helpers.mjs";
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
@@ -35,7 +35,7 @@ function mappedShop() {
 test("the MCP server exposes the map tools with instructions", async (t) => {
   const { client } = await connect(t, mappedShop());
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["add_block", "add_dependency", "apply_design", "assign_doc", "block_context", "boundary_candidates", "callers", "check", "delete_group", "diff", "dismiss_suggestion", "edit_block", "find_api", "impact", "map", "merge_block", "move_to_block", "open_map", "pending_requests", "plan_propose", "plan_status", "remove_block", "remove_dependency", "request_accept", "request_done", "review_changes", "save_group", "set_external_access", "set_layers", "sketch_map", "snapshot", "specialist_prompt", "split_block", "symbol_context", "task_cancel", "task_retry", "trace", "unassign_doc", "update_map", "update_notes", "worktree_done", "worktree_prepare", "worktrees"]);
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["add_block", "add_dependency", "apply_design", "assign_doc", "block_context", "boundary_candidates", "call_tree", "callers", "check", "delete_group", "diff", "dismiss_suggestion", "edit_block", "find_api", "impact", "map", "merge_block", "move_to_block", "open_map", "pending_requests", "plan_propose", "plan_status", "remove_block", "remove_dependency", "request_accept", "request_done", "review_changes", "save_group", "set_external_access", "set_layers", "sketch_map", "snapshot", "specialist_prompt", "split_block", "symbol_context", "task_cancel", "task_retry", "trace", "unassign_doc", "update_map", "update_notes", "worktree_done", "worktree_prepare", "worktrees"]);
   assert.equal(tools.find((tool) => tool.name === "map").annotations.readOnlyHint, true);
   assert.match(client.getInstructions(), /The map is a guide, not a rule/);
   assert.match((await client.callTool({ name: "open_map", arguments: {} })).content[0].text, /^The live map is at http:\/\/127\.0\.0\.1:\d+\//);
@@ -153,7 +153,46 @@ test("the server sees code changes without restarting", async (t) => {
   assert.match((await call("find_api", { query: "coupon" })).text, /\[src-pricing\] src\/pricing\/coupon\.ts: function coupon\(code: string\): number; — Discount for a coupon code\./);
 });
 
-test("update_map and update_notes write the map and the block notes", async (t) => {
+test("call_tree follows named calls in both directions, paginates cycles, and refreshes after edits", async (t) => {
+  const root = mappedShop();
+  const names = { start: "src/web/tree-start.ts", barrel: "src/checkout/tree-barrel.ts", mid: "src/checkout/tree-mid.ts", end: "src/orders/tree-end.ts" };
+  const write = (which, source) => fs.writeFileSync(path.join(root, names[which]), source);
+  write("start", 'import { run } from "../checkout/tree-barrel.js";\nexport function start() { run(); }\nfunction sameName() { function run() {} run(); }\n');
+  write("barrel", 'export { middle as run } from "./tree-mid.js";\n');
+  write("mid", 'import { Target } from "../orders/tree-end.js";\nexport function middle() { const target = new Target(); target.work(); }\n');
+  write("end", 'import { middle } from "../checkout/tree-mid.js";\nexport class Target { work() { leaf(); } }\nfunction leaf() { middle(); }\n');
+  const { call } = await connect(t, root);
+
+  const first = await call("call_tree", { symbol: "run", file: names.barrel, direction: "callees", limit: 2 });
+  assert.equal(first.isError, false, first.text);
+  assert.match(first.text, /for middle \(src\/checkout\/tree-mid\.ts:2\)/);
+  assert.match(first.text, /Edges 1–2 of 4/);
+  const fingerprint = /Snapshot: ([a-f0-9]+)/.exec(first.text)[1];
+  const next = await call("call_tree", { symbol: "middle", direction: "callees", offset: 2, limit: 2, fingerprint });
+  assert.match(next.text, /callees depth 2: Target.work .* → leaf /);
+  assert.match(next.text, /callees depth 3: leaf .* → middle /);
+  assert.doesNotMatch(next.text, /Next offset/);
+
+  const callers = await call("call_tree", { symbol: "Target.work", direction: "callers" });
+  assert.match(callers.text, /callers depth 2: start .* → middle /);
+  assert.doesNotMatch(callers.text, /sameName/);
+  const direct = await call("call_tree", { symbol: "middle", direction: "callees", depth: 1 });
+  assert.doesNotMatch(direct.text, /leaf/);
+
+  const file = await call("call_tree", { file: names.mid, direction: "callers", depth: 1 });
+  assert.match(file.text, /Indexed file references/);
+  assert.match(file.text, /src\/orders\/tree-end\.ts → src\/checkout\/tree-mid\.ts/);
+
+  write("end", 'export class Target { work() {} }\n');
+  const stale = await call("call_tree", { symbol: "middle", direction: "callees", offset: 2, limit: 2, fingerprint });
+  assert.equal(stale.isError, true);
+  assert.match(stale.text, /Restart call_tree from offset zero/);
+  const updated = await call("call_tree", { symbol: "middle", direction: "callees" });
+  assert.match(updated.text, /Edges 1–2 of 2/);
+  assert.doesNotMatch(updated.text, /leaf/);
+});
+
+test("update_map writes the map and update_notes removes old generated sections", async (t) => {
   const root = mappedShop();
   const { call } = await connect(t, root);
   const updated = await call("update_map");
@@ -163,9 +202,12 @@ test("update_map and update_notes write the map and the block notes", async (t) 
   assert.equal((await call("update_map")).text, "The map already matches the code.");
   assert.doesNotMatch((await call("check")).text, /Not on the map yet/);
 
+  const file = path.join(root, "src/orders/AGENTS.md");
+  fs.writeFileSync(file, `# Orders\n\n${NOTES_START}\nOld call sites\n${NOTES_END}\n`);
   const notes = await call("update_notes");
   assert.match(notes.text, /Updated: .*src\/orders\/AGENTS\.md/);
-  assert.match(fs.readFileSync(path.join(root, "src/orders/AGENTS.md"), "utf8"), /Most called from other blocks: `createOrder` \(1\)/);
+  assert.equal(fs.readFileSync(file, "utf8").trim(), "# Orders");
+  assert.equal(fs.existsSync(path.join(root, "AGENTS.md")), false);
 });
 
 test("apply_design scaffolds a new project and refuses an existing map", async (t) => {
@@ -228,7 +270,7 @@ test("read tools say what the answer reflects: analysis time, commit, uncommitte
   const { client, call } = await connect(t, root);
   const result = await client.callTool({ name: "map", arguments: {} });
   const text = result.content.map((part) => part.text).join("\n");
-  assert.match(text, new RegExp(`\\n\\n\\(Cantus: analysis of \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC, commit ${commit}, 1 uncommitted file\\(s\\) included\\)$`));
+  assert.match(text, new RegExp(`Cantus: analysis of .* UTC, root .*?, branch main, commit ${commit}, 1 uncommitted file\\(s\\) included, snapshot [a-f0-9]{64}`));
   assert.equal(result._meta.cantus.commit, commit);
   assert.equal(result._meta.cantus.uncommittedFiles, 1);
   assert.ok(Date.parse(result._meta.cantus.analyzedAt) > 0);
@@ -257,6 +299,7 @@ test("read-only MCP pages are structured, bounded and shared with the CLI", asyn
   t.after(() => client.close());
   const names = (await client.listTools()).tools.map(tool => tool.name);
   assert.ok(names.includes("snapshot"));
+  assert.ok(names.includes("call_tree"));
   for (const name of ["update_map", "worktree_prepare", "open_map", "pending_requests"]) assert.ok(!names.includes(name), name);
   assert.equal(client.getServerCapabilities()?.experimental?.["claude/channel"], undefined);
   const first = (await client.callTool({ name: "snapshot", arguments: { kind: "api", limit: 1 } })).structuredContent;
@@ -265,6 +308,7 @@ test("read-only MCP pages are structured, bounded and shared with the CLI", asyn
   const next = (await client.callTool({ name: "snapshot", arguments: { kind: "api", limit: 1, offset: first.page.nextOffset } })).structuredContent;
   assert.notDeepEqual(first.items, next.items);
   assert.equal(first.analysis.fingerprint, next.analysis.fingerprint);
+  assert.equal(fs.existsSync(path.join(root, ".cantus/cache/index.json")), false);
   const result = execFileSync(process.execPath, [cli, "snapshot", "-C", root, "--kind", "api", "--limit", "1"], { encoding: "utf8" });
   assert.deepEqual(JSON.parse(result).items, first.items);
   assert.equal((await client.callTool({ name: "snapshot", arguments: { limit: 101 } })).isError, true);
@@ -283,4 +327,62 @@ test("symbol_context in read-only MCP lists a definition and callers without a f
   assert.match(answer, /Related tests/);
   assert.match(answer, /Use block_context/);
   assert.doesNotMatch(answer, /This briefing:|Other blocks/);
+});
+
+test("analysis, pagination and source lookup all use the selected worktree", async (t) => {
+  const root = mappedShop();
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+  git("init", "-b", "main");
+  git("add", "-A");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Fixture");
+  const worktree = root + "-feature";
+  git("worktree", "add", "-b", "feature/probe", worktree);
+  t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+  const file = "src/orders/quote.ts";
+  fs.writeFileSync(path.join(worktree, file), "export function worktreeQuote(n: number) { return n * 2; }\n");
+  for (let index = 0; index < 45; index++) {
+    fs.writeFileSync(path.join(worktree, "src/web", `quote-${index}.ts`),
+      'import { worktreeQuote as amount } from "../orders/quote.js";\nexport const total = amount(2);\n');
+  }
+  const { client } = await connect(t, root);
+  const tool = (name, args) => client.callTool({ name, arguments: args });
+  const symbol = await tool("symbol_context", { file: "src/web/quote-0.ts", line: 2, column: 23, worktree: "feature/probe" });
+  assert.equal(symbol.isError, undefined, JSON.stringify(symbol));
+  assert.equal(symbol.structuredContent.definition.file, file);
+  assert.equal(symbol.structuredContent.symbol, "worktreeQuote");
+  assert.equal(symbol.structuredContent.checkout.root, worktree);
+  assert.equal(symbol.structuredContent.checkout.branch, "feature/probe");
+  const page = await tool("callers", { symbol: "worktreeQuote", file, worktree, limit: 40 });
+  const first = page.structuredContent;
+  assert.equal(first.page.total, 45);
+  assert.equal(first.callers.length, 40);
+  const rest = await tool("callers", { symbol: "worktreeQuote", file, worktree, offset: first.page.nextOffset, fingerprint: first.checkout.fingerprint });
+  assert.equal(rest.structuredContent.callers.length, 5);
+  assert.equal(rest.structuredContent.page.nextOffset, undefined);
+
+  const missing = await tool("symbol_context", { symbol: "worktreeQuote" });
+  assert.equal(missing.structuredContent.status, "not-indexed");
+  assert.equal(missing.structuredContent.checkout.branch, "main");
+  const wrongSnapshot = await tool("callers", { symbol: "worktreeQuote", fingerprint: first.checkout.fingerprint });
+  assert.equal(wrongSnapshot.isError, true);
+});
+
+test("call_tree connects TypeScript callers, HTTP and the C# handler", async (t) => {
+  const { client } = await connect(t, copyFixture("demo"));
+  const tool = (name, args) => client.callTool({ name, arguments: args });
+  const from = await tool("call_tree", { symbol: "start", file: "src/web/app.ts", direction: "callees" });
+  assert.equal(from.isError, undefined, JSON.stringify(from));
+  const edge = from.structuredContent.items.find((item) => item.via === "http");
+  assert.equal(edge.from.name, "listProducts");
+  assert.equal(edge.to.name, "ProductsController.List");
+  assert.equal(edge.depth, 2);
+  assert.equal(edge.match, "likely");
+  assert.ok(edge.to.column > 1);
+  const incoming = await tool("call_tree", { symbol: edge.to.name, file: edge.to.file, direction: "callers" });
+  assert.ok(incoming.structuredContent.items.some((item) => item.from.name === "start" && item.depth === 2));
+  const context = await tool("symbol_context", { symbol: edge.to.name, file: edge.to.file });
+  assert.ok(context.structuredContent.references.some((ref) => ref.kind === "http (likely)"));
+  const semantic = await tool("symbol_context", { file: edge.to.file, line: edge.to.line, column: edge.to.column });
+  assert.equal(semantic.isError, true);
+  assert.match(semantic.content[0].text, /--trust/);
 });

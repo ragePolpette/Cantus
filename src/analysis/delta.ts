@@ -48,7 +48,12 @@ export interface MapDelta {
   findings: { added: Finding[]; resolved: Finding[] };
   exports: { changed: ExportChange[]; added: Array<{ block: string; file: string; name: string }> };
   /** Endpoints the backend serves, and calls the front end makes, each as `block: text`. */
-  endpoints: { served: { added: string[]; removed: string[] }; calls: { added: string[]; removed: string[] } };
+  endpoints: {
+    served: { added: string[]; removed: string[] };
+    calls: { added: string[]; removed: string[] };
+    /** Calls to an exact in-repository route that the candidate no longer matches. */
+    unmatched?: Array<{ file: string; line: number; method: string; url: string; previousHandler: string }>;
+  };
 }
 
 /** The kinds of problem that describe structure; the others (contracts, groups, docs) say nothing about a change. */
@@ -143,6 +148,7 @@ export function compareAnalyses(base: DeltaSide, head: DeltaSide): MapDelta {
   // A call is the same call when the action it reaches moved to another line: compared without `file:line`, shown with it.
   const perCall = (analysis: Analysis) => new Map(analysis.blocks.flatMap((info) => info.httpEndpoints.map((text) => [`${info.block.id}: ${text.replace(/:\d+\)/g, ")")}`, `${info.block.id}: ${text}`] as const)));
   const calls = [perCall(base.analysis), perCall(head.analysis)];
+  const unmatched = lostHttpRoutes(base.analysis, head.analysis);
 
   return {
     base: base.label,
@@ -167,6 +173,7 @@ export function compareAnalyses(base: DeltaSide, head: DeltaSide): MapDelta {
       added: difference(headExports.keys(), new Set([...baseExports.keys(), ...movedKeys])).map((key) => ({ block: headExports.get(key)!.block, file: headExports.get(key)!.file, name: headExports.get(key)!.name })),
     },
     endpoints: {
+      ...(unmatched.length ? { unmatched } : {}),
       served: { added: difference(served[1], served[0]).sort(), removed: difference(served[0], served[1]).sort() },
       calls: {
         added: difference(calls[1].keys(), new Set(calls[0].keys())).map((key) => calls[1].get(key)!).sort(),
@@ -176,6 +183,48 @@ export function compareAnalyses(base: DeltaSide, head: DeltaSide): MapDelta {
   };
 }
 
+function lostHttpRoutes(base: Analysis, head: Analysis): NonNullable<MapDelta["endpoints"]["unmatched"]> {
+  const lowerRoute = (route: string) => route.toLowerCase().replace(/\/+$/, "");
+  const uniqueRoute = (call: Analysis["httpCalls"][number]) =>
+    call.method && /^\/(?!\/)[\w./~-]+$/.test(call.url) ? `${call.method} ${lowerRoute(call.url)}` : undefined;
+  const key = (file: string, route: string) => `${file}\0${route}`;
+  const prior = new Map<string, string>();
+  const declared = new Set(base.endpoints.map((endpoint) => `${endpoint.file}\0${endpoint.handler}\0${endpoint.method} ${lowerRoute(endpoint.route)}`));
+  for (const call of base.httpCalls) {
+    const route = uniqueRoute(call);
+    const handler = call.handlers?.length === 1 ? call.handlers[0] : undefined;
+    if (route && handler && declared.has(`${handler.file}\0${handler.handler}\0${route}`)) {
+      prior.set(key(call.file, route), `${handler.handler} (${handler.file}:${handler.line})`);
+    }
+  }
+  return head.httpCalls.flatMap((call) => {
+    const route = uniqueRoute(call);
+    const previousHandler = route && prior.get(key(call.file, route));
+    return previousHandler && !call.handlers?.length ? [{ file: call.file, line: call.line, method: call.method!, url: call.url, previousHandler }] : [];
+  });
+}
+
+/** Evidence available without running the compiler, tests or a reviewer. */
+export function deltaEvidence(delta: MapDelta) {
+  const confirmed: string[] = [];
+  const toCheck: string[] = [];
+  for (const change of delta.exports.changed) {
+    for (const site of change.dangling ?? []) {
+      confirmed.push(`Unresolved ${site.kind} for ${change.name} at ${site.file}:${site.line}.`);
+    }
+    for (const site of change.callers) {
+      const row = `${change.name} (${change.kind}) was used at ${site.file}:${site.line}.`;
+      if (change.kind === "removed" && !site.touched && site.match === "certain") confirmed.push(row);
+      else toCheck.push(row);
+    }
+  }
+  for (const call of delta.endpoints.unmatched ?? []) {
+    const row = `${call.method} ${call.url} at ${call.file}:${call.line} no longer matches its indexed route (was ${call.previousHandler}).`;
+    toCheck.push(row);
+  }
+  return { confirmed: [...new Set(confirmed)], toCheck: [...new Set(toCheck)] };
+}
+
 /** Uses in other blocks, in files the change did not touch, of an export that changed (to check) or was removed (broken). */
 export function untouchedCallers(delta: MapDelta, kind?: "removed" | "other"): number {
   return delta.exports.changed.filter((change) => !kind || (change.kind === "removed") === (kind === "removed")).reduce((sum, change) => sum + change.callers.filter((caller) => !caller.touched).length, 0);
@@ -183,7 +232,7 @@ export function untouchedCallers(delta: MapDelta, kind?: "removed" | "other"): n
 
 /**
  * What makes a change unfit to go on, for a check that exits non-zero (`cantus diff --fail-on`). `breaking`: an export that
- * was removed is still used in files the change did not touch, or the change adds a problem of error severity. `strict`:
+ * was removed is still used, an exact HTTP call lost its indexed route, or a new problem has error severity. `strict`:
  * also an export that changed or moved with such uses, and any new problem of any severity. Empty when the change passes.
  */
 export function deltaFailures(delta: MapDelta, level: "breaking" | "strict"): string[] {
@@ -194,6 +243,9 @@ export function deltaFailures(delta: MapDelta, level: "breaking" | "strict"): st
     for (const reference of change.dangling ?? []) {
       out.push(`unresolved ${reference.kind.replace("local-reference", "local reference")} to \`${change.name}\` at ${reference.file}:${reference.line}.`);
     }
+  }
+  for (const call of delta.endpoints.unmatched ?? []) {
+    out.push(`indexed HTTP route no longer matched: ${call.method} ${call.url} at ${call.file}:${call.line} (was ${call.previousHandler}).`);
   }
   const errors = delta.findings.added.filter((finding) => finding.severity === "error");
   for (const finding of errors) out.push(`new error [${finding.kind}]: ${finding.message}`);
@@ -211,6 +263,7 @@ export function isEmptyDelta(delta: MapDelta): boolean {
     delta.dependencies.added.length + delta.dependencies.removed.length + delta.dependencies.changed.length === 0 &&
     delta.findings.added.length + delta.findings.resolved.length === 0 &&
     delta.exports.changed.length + delta.exports.added.length === 0 &&
+    (delta.endpoints.unmatched?.length ?? 0) === 0 &&
     delta.endpoints.served.added.length + delta.endpoints.served.removed.length + delta.endpoints.calls.added.length + delta.endpoints.calls.removed.length === 0
   );
 }
@@ -302,6 +355,10 @@ export function renderDelta(delta: MapDelta): string {
       ]),
       "",
     );
+  }
+  if (delta.endpoints.unmatched?.length) {
+    out.push("## HTTP calls that lost an indexed route", "", ...capped(delta.endpoints.unmatched.map((call) =>
+      `- ${call.file}:${call.line} ${call.method} ${call.url} (was ${call.previousHandler})`)), "");
   }
   if (delta.inferred) out.push(noteInferred(delta), "");
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";

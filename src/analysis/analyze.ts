@@ -1512,7 +1512,7 @@ function compileGlob(pattern: string): (segments: string[]) => boolean {
   return (segments) => matches(wholePath ? segments : [segments[segments.length - 1]], 0, 0);
 }
 
-function findWorkspacePackages(root: string, extraExclude: string[], report: Report, include?: string[]): WorkspacePackage[] {
+export function findWorkspacePackages(root: string, extraExclude: string[], report: Report, include?: string[]): WorkspacePackage[] {
   const packages: WorkspacePackage[] = [];
   // Each folder is listed once, and the listing says which manifests it holds: no attempt to open a file that is not there.
   const walk = (dir: string, relativeDir: string | undefined) => {

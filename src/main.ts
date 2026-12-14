@@ -12,7 +12,7 @@ import { describeImpact } from "./analysis/reach.js";
 import { deltaFailures, renderDelta } from "./analysis/delta.js";
 import { compareProject } from "./state/compare.js";
 import { BRIEFING_TOKENS, buildScopePack, formatTokens, renderContextPrompt, resolveScope } from "./context/index.js";
-import { NOTES_START, describeNotes, writeNotes } from "./map/notes.js";
+import { describeNotes, writeNotes } from "./map/notes.js";
 import { type RefineResult, applyRefinement, blocksToRefine, describeRefinement, refineBatches } from "./map/refine.js";
 import { addSuggestions, dismissSuggestions, readSuggestions } from "./analysis/suggestions.js";
 import { requestRefinement } from "./run/refine.js";
@@ -30,20 +30,21 @@ import { worktreeVerifyContext } from "./run/worktree-report.js";
 import { readChanges } from "./state/changes.js";
 import { mergeBase, resolveRef } from "./state/refs.js";
 import { describeSelection, selectTests } from "./analysis/affected-tests.js";
-import { type ArchModel, MODEL_DIR, deleteGroup, loadModel, migrateLegacyDir, modelPath, saveGroup, saveModel, unassignDoc } from "./model/index.js";
-import { ensureAgentsFolder, exportClaudeAgents, refreshClaudeAgents } from "./outputs/claude-agents.js";
+import { type ArchModel, MODEL_DIR, deleteGroup, loadModel, migrateLegacyDir, mcpDenyRules, modelPath, saveGroup, saveModel, unassignDoc } from "./model/index.js";
+import { ensureAgentsFolder, exportClaudeAgents, exportCodexAgents, refreshAgents, type AgentsResult } from "./outputs/claude-agents.js";
 import { renderPoster } from "./outputs/poster.js";
 import { buildViewData, renderViewHtml } from "./outputs/view.js";
 import { renderMermaid } from "./outputs/mermaid.js";
 import { claudeCodeRunner } from "./run/sdk-runner.js";
 import { builtInRunner } from "./run/runners.js";
+import { renderVerifyChecks, verifyChecks } from "./run/verify-checks.js";
 import { withCheckout } from "./run/verify-head.js";
 import { needsAction, planVerification, prepareVerification, renderReviewText, worthSending } from "./run/verify.js";
 import { readServeInfo } from "./state/serve-info.js";
 import { PlanRunner, PlanStore, orderPlan, readPlan, renderPlanText } from "./run/plans.js";
 import { RUNS_DIR, TaskManager, autonomousPolicy, resolveCheck, type Runner, type TaskEvent, type TaskRecord } from "./run/tasks.js";
 import { pathToFileURL } from "node:url";
-import { NEEDS_GIT, PLUGIN_COMMANDS, codexBlock, gitInfo, hasCommand, hasExportedAgents, hasGeneratedNotes, languageSummary, mcpRegistered, openBrowser, pluginInstalled, registerClaudeMcp } from "./init.js";
+import { NEEDS_GIT, PLUGIN_COMMANDS, codexBlock, gitInfo, hasCommand, hasExportedAgents, languageSummary, mcpRegistered, openBrowser, pluginInstalled, registerClaudeMcp } from "./init.js";
 import { rerootModel } from "./map/reroot.js";
 import { exitAfterFlush } from "./exit.js";
 
@@ -53,12 +54,12 @@ Usage: cantus <command> [options]
 
 Commands:
   init                 Set up Cantus in this project and open the live map: checks (node, git, readable
-                       files), saves or updates the map, summarizes the findings, offers per-block notes and
-                       Claude Code specialists (asks first: they are files in your project), says how to give
+                       files), saves or updates the map, summarizes the findings, offers Claude Code
+                       specialists (asks first: they are files in your project), says how to give
                        a coding agent access (plugin; --mcp registers the MCP server for you only), then
                        serves the map and opens the browser. Safe to run again. It does not install or update
                        Cantus and does not edit your .gitignore, your code or git
-      --yes            Accept the notes and specialists without asking
+      --yes            Accept the specialists without asking
       --mcp            Register the MCP server in Claude Code (this project, this user: not .mcp.json)
       --no-serve       Stop after the setup, do not start the map
       --no-open        Start the map but do not open the browser
@@ -132,8 +133,7 @@ Commands:
                        analysis.include/exclude, outside folders), ids and everything else stay. Shows what
                        it would write; --write saves .cantus/model.json here (never over an existing one;
                        the old map is left where it is)
-  notes                Update the generated section of each block's AGENTS.md
-                       (or CLAUDE.md) and the root pointer
+  notes                Remove legacy Cantus sections from AGENTS.md and CLAUDE.md
   refine [<block>,...] Improve the map with Claude Code, reading only: a description per
                        block, a layer for unassigned ones, a few notes on working in each
                        (with the files they rest on), and suggestions it does not apply.
@@ -151,9 +151,10 @@ Commands:
                        also serves the live map (see the open_map tool)
       --no-ui          Do not serve the live map
       --read-only      Expose only analysis tools and skip the live map
+      --trust          Allow the local Roslyn server to load this C# checkout on request
       --channels       Enable Claude Code channel notifications
   snapshot             Paginated analysis JSON (--kind, --offset, --limit)
-  agents               Write one Claude Code subagent per block to .claude/agents/
+  agents               Export specialists to .claude/agents/ and .codex/agents/
   hook <event>         Claude Code hook handler (session-start, pre-edit, post-edit, user-prompt, tool-use, stop, permission, subagent-start, subagent-stop):
                        reads the hook input on stdin, prints context for the agent
   stats                What Cantus did for your agents, from .cantus/cache/usage.jsonl: briefings
@@ -192,6 +193,8 @@ Commands:
                        stderr, the report on stdout; exits 1 if it found a blocker or major problem,
                        or could not finish. Compares with the last commit when there is uncommitted
                        work, else with where this branch left main
+      --checks-only    Run static checks and configured commands without a model
+      --check <names>  With --checks-only: choose comma-separated names from agent.checks
       --base <ref>     Compare with a commit, branch or tag instead
       --about "<text>" What the work was meant to do (the author's request); without it the reviewer
                        judges the changes on their own
@@ -299,6 +302,7 @@ async function main(argv: string[]): Promise<number> {
       about: { type: "string" },
       tests: { type: "string" },
       "no-tests": { type: "boolean" },
+      "checks-only": { type: "boolean" },
       "dry-run": { type: "boolean" },
       "fail-on": { type: "string" },
       trust: { type: "boolean" },
@@ -323,7 +327,7 @@ async function main(argv: string[]): Promise<number> {
   projectRoot = root;
   verbose = !!values.verbose;
   // On stderr: stdout carries the MCP protocol and the hooks' output.
-  const migrated = migrateLegacyDir(root);
+  const migrated = command === "mcp" && values["read-only"] ? [] : migrateLegacyDir(root);
   if (migrated.length) console.error(`Cantus (formerly ArchFlow): moved ${migrated.join(", ")}. Commit the move with your code.`);
 
   switch (command) {
@@ -374,7 +378,7 @@ async function main(argv: string[]): Promise<number> {
     case "doc":
       return cmdDoc(root, args, { block: values.block, group: values.group, common: values.common, description: values.description });
     case "mcp":
-      return cmdMcp(root, { ui: !values["no-ui"] && !values["read-only"], readOnly: values["read-only"], channels: values.channels, port: parsePort(values.port), runner: values.runner });
+      return cmdMcp(root, { ui: !values["no-ui"] && !values["read-only"], readOnly: values["read-only"], trustRoslyn: values.trust, channels: values.channels, port: parsePort(values.port), runner: values.runner });
     case "snapshot":
       console.log(JSON.stringify(snapshotPage(new ProjectState(root).get(), (values.kind ?? "blocks") as SnapshotKind, Number(values.offset ?? 0), Number(values.limit ?? 25)), null, 2));
       return 0;
@@ -517,24 +521,25 @@ async function cmdInit(root: string, options: InitOptions): Promise<number> {
   for (const line of renderFindings(findings, analysis).slice(0, 3)) console.log(`    [${line.kind}] ${line.message}`);
   if (findings.length) console.log("    `cantus check --full` lists them all.");
 
-  // 3. Files in the project, outside .cantus/: ask first (they are tracked files).
-  const folders = analysis.blocks.flatMap((info) => info.block.include);
-  const accepted = hasGeneratedNotes(root, folders, NOTES_START);
+  // 3. Retire legacy instructions and offer native specialists.
   if (dry) {
-    say("·", `Would offer notes for up to ${analysis.blocks.length} blocks${accepted ? " (already accepted here: refreshed)" : ""} and Claude Code specialists.`);
+    say("·", `Would remove legacy Cantus notes if present and offer up to ${analysis.blocks.length} block specialists per runtime.`);
   } else {
-    const notesOk = accepted || options.yes || (await askYesNo(`Write per-block notes (AGENTS.md or CLAUDE.md in the blocks' folders, up to ${analysis.blocks.length} files)?`));
-    if (notesOk) {
-      const result = writeNotes(analysis, model);
-      say("✓", `Notes: ${describeNotes(result)}. Unchanged: ${result.unchanged.length}.`);
-    } else say("·", `Notes skipped${process.stdin.isTTY ? "" : " (no terminal to ask: --yes accepts)"}. Later: cantus notes.`);
-    const hasClaude = fs.existsSync(path.join(root, ".claude")) || hasCommand("claude");
-    if (hasClaude) {
-      const agentsOk = hasExportedAgents(root) || options.yes || (await askYesNo(`Write a Claude Code specialist per block (.claude/agents, up to ${analysis.blocks.length} files)?`));
+    const legacy = writeNotes(analysis);
+    if (legacy.written.length || legacy.removed.length) say("✓", `Legacy notes: ${describeNotes(legacy)}.`);
+    for (const [command, label, folder, exportAgents] of [
+      ["claude", "Claude Code", ".claude", exportClaudeAgents],
+      ["codex", "Codex", ".codex", exportCodexAgents],
+    ] as const) {
+      if (!fs.existsSync(path.join(root, folder)) && !hasCommand(command)) continue;
+      const agentsOk = hasExportedAgents(root, command) || options.yes
+        || await askYesNo(`Write a ${label} specialist per block (${folder}/agents, up to ${analysis.blocks.length} block files)?`);
       if (agentsOk) {
-        const result = exportClaudeAgents(analysis, model);
-        if (result.blocked) say("!", `Specialists not written: .claude is a link to ${result.blocked}, outside the project.`);
-        else say("✓", `Specialists: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
+        const result = exportAgents(analysis, model);
+        if (result.blocked) say("!", `${label} specialists not written (${result.blocked}).`);
+        else say("✓", `Specialists for ${label}: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
+        reportAgentConflicts(result);
+        if (command === "codex" && !result.blocked) warnCodexMcpRules(model);
       } else say("·", "Specialists skipped. Later: cantus agents.");
     }
   }
@@ -550,7 +555,7 @@ async function cmdInit(root: string, options: InitOptions): Promise<number> {
       say("·", `Claude Code: not connected yet. Best: the plugin (hooks and the skill too):\n    ${PLUGIN_COMMANDS.join("\n    ")}\n  or only the MCP server: cantus init --mcp`);
     }
   } else say("·", "Claude Code was not found on the PATH; skipped.");
-  if (hasCommand("codex")) say("·", `Codex is global, so it is not edited here. To give it read-only analysis of this project, add to its config.toml:\n${codexBlock(root).replace(/^/gm, "    ")}`);
+  if (hasCommand("codex")) say("·", `For read-only analysis from the Codex session’s working directory, add this to its config.toml:\n${codexBlock().replace(/^/gm, "    ")}`);
 
   // 5. The live map.
   if (dry || options.noServe) {
@@ -816,7 +821,6 @@ function cmdNotes(root: string): number {
   const { analysis, model } = load(root);
   const result = writeNotes(analysis, model);
   console.log(`Notes: ${describeNotes(result)}. Unchanged: ${result.unchanged.length}.`);
-  if (result.skipped.length) console.log(`Blocks without a folder of their own (no notes): ${result.skipped.join(", ")}.`);
   return 0;
 }
 
@@ -860,19 +864,13 @@ async function cmdRefine(root: string, only: string | undefined, options: Record
   if (options.json) console.log(JSON.stringify({ blocks: ids, sessions, ...(costUsd > 0 ? { costUsd } : {}), ...total }, null, 2));
   else console.log(describeRefinement(total, ids.length) + (cost ? `\n\n${cost.trim()}` : ""));
   const refreshed = analyze(root, { model: current });
-  const rootNotes = ["AGENTS.md", "CLAUDE.md"].map((name) => path.join(root, name)).find((file) => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes(NOTES_START));
-  if (rootNotes) {
-    // Only the blocks just refined: the notes of the others are not touched by a run that did not look at them.
-    const notes = writeNotes(refreshed, current, { only: ids });
-    if (notes.written.length || notes.removed.length) console.error(`Notes: ${describeNotes(notes)}.`);
-  }
-  const agents = refreshClaudeAgents(refreshed, current);
-  if (agents?.written.length) console.error(`Subagents updated: ${agents.written.join(", ")}.`);
+  const written = refreshAgents(refreshed, current).flatMap((result) => result.written);
+  if (written.length) console.error(`Subagents updated: ${written.join(", ")}.`);
   return 0;
 }
 
-async function cmdMcp(root: string, options: { ui: boolean; readOnly?: boolean; channels?: boolean; port?: number; runner?: string }): Promise<number> {
-  const state = new ProjectState(root);
+async function cmdMcp(root: string, options: { ui: boolean; readOnly?: boolean; trustRoslyn?: boolean; channels?: boolean; port?: number; runner?: string }): Promise<number> {
+  const state = new ProjectState(root, { readOnly: options.readOnly });
   let mapUrl: string | undefined;
   let mapServer: MapServer | undefined;
   // Binding the live map does not analyze the project. The browser's first request needs the analysis.
@@ -889,7 +887,7 @@ async function cmdMcp(root: string, options: { ui: boolean; readOnly?: boolean; 
   let starting: Promise<void> | undefined;
   const ensureMap = () => starting ??= startMap();
   await runStdioServer(root, {
-    state, readOnly: options.readOnly, channels: options.channels, mapUrl: () => mapUrl, mapToken: () => mapServer?.token,
+    state, readOnly: options.readOnly, trustRoslyn: options.trustRoslyn, channels: options.channels, mapUrl: () => mapUrl, mapToken: () => mapServer?.token,
     ...(options.ui ? {
       startMap: ensureMap,
       onInitialized: () => {
@@ -928,17 +926,35 @@ function cmdReroot(root: string, from: string, write: boolean): number {
   return 0;
 }
 
+function reportAgentConflicts(result: AgentsResult): void {
+  for (const file of result.preserved ?? []) console.error(`Kept existing ${file}; rename it to let Cantus generate that specialist.`);
+}
+
+function warnCodexMcpRules(model: ArchModel | undefined): void {
+  if (mcpDenyRules(model?.agent?.mcp).length) {
+    console.error("Codex specialists inherit the parent session’s MCP access. Apply any required agent.mcp restrictions to the parent Codex session before delegating.");
+  }
+}
+
 function cmdAgents(root: string): number {
   const { analysis, model } = load(root);
-  const result = exportClaudeAgents(analysis, model);
-  if (result.blocked) {
-    console.error(`Nothing written: .claude in this project is a link to ${result.blocked}, outside it, shared with other checkouts. Agents written through it would show up in every session there. Make .claude a real folder here (or point the link inside the project) and run \`cantus agents\` again.`);
-    return 1;
+  const claude = exportClaudeAgents(analysis, model);
+  const codex = exportCodexAgents(analysis, model);
+  for (const [label, result] of [["Claude Code", claude], ["Codex", codex]] as const) {
+    if (result.blocked) {
+      console.error(`${label} subagents not written (${result.blocked}).`);
+      continue;
+    }
+    console.log(`${label} subagents: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
+    [...result.written, ...result.removed.map((file) => `${file} (removed)`)].forEach((file) => console.log(`  ${file}`));
+    reportAgentConflicts(result);
   }
-  console.log(`Claude Code subagents: ${result.written.length} written, ${result.unchanged.length} unchanged, ${result.removed.length} removed.`);
-  [...result.written, ...result.removed.map((file) => `${file} (removed)`)].forEach((file) => console.log(`  ${file}`));
-  if (result.createdFolder) console.log("The .claude/agents folder is new: a Claude Code session that is already open loads these agents only after a restart (`claude --continue` keeps the conversation). Later ones are picked up while it runs.");
-  return 0;
+  if (claude.createdFolder) console.log("The .claude/agents folder is new: a Claude Code session that is already open loads these agents only after a restart (`claude --continue` keeps the conversation). Later ones are picked up while it runs.");
+  if (!codex.blocked) {
+    if (codex.written.length || codex.removed.length) console.log("Start a new Codex session to load these definitions.");
+    warnCodexMcpRules(model);
+  }
+  return claude.blocked || codex.blocked ? 1 : 0;
 }
 
 async function cmdHook(root: string, event: string, rootIsExplicit: boolean): Promise<number> {
@@ -989,6 +1005,28 @@ async function cmdVerify(root: string, options: Record<string, string | boolean 
 }
 
 async function verifyIn(root: string, options: Record<string, string | boolean | undefined>): Promise<number> {
+  if (options["checks-only"]) {
+    if (options.request) throw new UsageError("--checks-only verifies the current checkout. Use --base to select a comparison.");
+    const state = new ProjectState(root);
+    const worktree = options.base ? undefined : worktreeVerifyContext(root);
+    const names = typeof options.check === "string" ? options.check.split(",").map((name) => name.trim()).filter(Boolean) : undefined;
+    if (names?.length === 0) throw new UsageError("--check needs one or more names from agent.checks.");
+    const abort = new AbortController();
+    const interrupt = () => abort.abort();
+    process.once("SIGINT", interrupt);
+    try {
+      const report = await verifyChecks(state, {
+        base: typeof options.base === "string" ? options.base : worktree?.base,
+        tests: options["no-tests"] ? false : options.tests as string | undefined,
+        names, dryRun: !!options["dry-run"], signal: abort.signal,
+      });
+      console.log(options.json ? JSON.stringify(report, null, 2) : renderVerifyChecks(report));
+      return options["dry-run"] ? 0 : report.verdict === "passed" ? 0 : 1;
+    } finally {
+      process.off("SIGINT", interrupt);
+    }
+  }
+  if (options.check) throw new UsageError("--check with verify requires --checks-only.");
   const number = (name: string) => {
     if (options[name] === undefined) return undefined;
     const value = Number(options[name]);
@@ -1156,7 +1194,7 @@ async function cmdTask(root: string, args: string[], options: Record<string, str
 
   const state = new ProjectState(root);
   const { model } = state.get();
-  if (build) refreshClaudeAgents(state.get().analysis, model);
+  if (build) refreshAgents(state.get().analysis, model);
   const runner = (await runnerOption(options.runner as string | undefined)) ?? builtInRunner(model?.agent?.runner) ?? claudeCodeRunner;
   const setup = options.worktree ? (model?.agent?.worktree?.setup ?? []) : [];
   let confirmSetup = !!options["run-setup"];

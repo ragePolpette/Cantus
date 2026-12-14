@@ -61,7 +61,7 @@ Consiglio di partire con `--only istruzioni,plugin --rounds 1` e `"model": "sonn
 
 | Scenario | Cosa prova | Progetti |
 |---|---|---|
-| `istruzioni` | Metodo dei marcatori degli Esperimenti 1-2, ripetuto a ogni giro: quali file arrivano al principale e allo specialista `block-src-billing`, con e senza `CLAUDE.md` alla radice, incluse le note scritte da `cantus notes`. Risponde a: **`AGENTS.md` di cartella senza `CLAUDE.md` alla radice** | toy |
+| `istruzioni` | Metodo dei marcatori degli Esperimenti 1-2, ripetuto a ogni giro: quali istruzioni scritte a mano arrivano al principale e allo specialista `block-src-billing`, con e senza `CLAUDE.md` alla radice, e come arrivano le istruzioni nella definizione del subagente. |
 | `plugin` | Prova C: plugin installato dal marketplace (`claude plugin marketplace add` + `install`), server MCP connesso e nomi degli strumenti, hook di avvio, pre-edit e post-edit, avviso di breaking change al principale; poi la stessa modifica fatta dallo specialista del blocco: **gli hook scattano nei sotto-agenti?** L'avviso arriva allo specialista? | toy, e i target con `"plugin"` |
 | `task-mappa` | Prova D tramite l'API della mappa live, con un "utente" scriptato: piano approvato, poi chiede prima di modificare, modifica fuori perimetro negata, "Accept edits for the rest", diff, merge, test dopo il merge, Stop e Discard su un secondo task | tutti |
 | `task-mappa-cli` | Lo stesso con il runner `claude-cli`, più un'attesa lunga (`longWaitMin`) prima della prima risposta: la richiesta non deve scadere | tutti |

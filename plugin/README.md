@@ -2,8 +2,8 @@
 
 Adds to Claude Code:
 
-- the **Cantus MCP server** (`map`, `block_context`, `find_api`, `callers`, `trace`, `impact`, `diff`, `check`, `update_map`, `update_notes`, `review_changes`, `sketch_map`, `apply_design`, `add_block`, `edit_block`, `remove_block`, `merge_block`, `boundary_candidates`, `split_block`, `move_to_block`, `add_dependency`, `remove_dependency`, `set_layers`, `set_external_access`, `pending_requests`, `request_done`, `worktrees`, `worktree_done`, `worktree_prepare`, `specialist_prompt`);
-- **hooks**: a short project map at session start (for a small map, what each block does and uses, and the groups); before an edit, which block the file belongs to and which other blocks call its exports; after an edit, a warning when an export other blocks use was removed or changed, with the call sites; the work you wrote for this session on the live map, when you send a message, after the session's next tool call if it is busy, and when it is about to stop (see below); the moment the session (or a specialist) asks you for a permission, so the map says "asking for a permission" (`PermissionRequest`; it prints nothing and decides nothing); and when a `block-<id>` or `group-<id>` specialist starts or stops, a signal to the live map, which shows a little robot and a green glow on the blocks it is working on (the map also takes it from the specialist's edits, in case a start or stop event does not come, and forgets an agent it has not heard of for 20 minutes). These two hooks add nothing to the agent's context;
+- the **Cantus MCP server** (`map`, `block_context`, `find_api`, `callers`, `call_tree`, `trace`, `impact`, `diff`, `check`, `update_map`, `update_notes`, `review_changes`, `sketch_map`, `apply_design`, `add_block`, `edit_block`, `remove_block`, `merge_block`, `boundary_candidates`, `split_block`, `move_to_block`, `add_dependency`, `remove_dependency`, `set_layers`, `set_external_access`, `pending_requests`, `request_done`, `worktrees`, `worktree_done`, `worktree_prepare`, `specialist_prompt`);
+- **hooks**: a short project map at session start (for a small map, what each block does and uses, and the groups); before an edit, which block the file belongs to and where to query references; after an edit, a warning when an export other blocks use was removed or changed, with a pointer to `review_changes`; the work you wrote for this session on the live map, when you send a message, after the session's next tool call if it is busy, and when it is about to stop (see below); the moment the session (or a specialist) asks you for a permission, so the map says "asking for a permission" (`PermissionRequest`; it prints nothing and decides nothing); and when a `block-<id>` or `group-<id>` specialist starts or stops, a signal to the live map, which shows a little robot and a green glow on the blocks it is working on (the map also takes it from the specialist's edits, in case a start or stop event does not come, and forgets an agent it has not heard of for 20 minutes). These two hooks add nothing to the agent's context;
 - the **`/cantus:agents` command**, which writes the block specialists from the current map;
 - the **`/cantus:verify` command**, which has a separate, read-only agent review your work and then hands you its findings to check (`cantus verify`);
 - the **cantus skill**: how to orient with the map, reuse code, and split larger tasks across block specialists running in parallel.
@@ -22,7 +22,7 @@ claude plugin marketplace add ragePolpette/Cantus
 claude plugin install cantus@cantus
 ```
 
-Then, in your project: `cantus analyze --write` (the map), `cantus notes` (per-block notes), `cantus agents` (block specialists). Do these before you open Claude Code in the project.
+Then, in your project: `cantus analyze --write` (the map), `cantus agents` (block specialists). Do these before you open Claude Code in the project.
 
 ## Specialists written while a session is open
 

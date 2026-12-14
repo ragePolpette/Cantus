@@ -59,7 +59,7 @@ test("the post-edit hook sees a script's globals: removing one that other blocks
   fs.appendFileSync(file, "\n// a comment\n");
   assert.equal(edit(), undefined, "an edit that keeps the globals says nothing");
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("function formatMoney(cents)", "function formatCents(cents)"));
-  assert.match(edit().hookSpecificOutput.additionalContext, /- formatMoney is no longer exported, but other blocks use it: orders\/orders\.js:3/);
+  assert.match(edit().hookSpecificOutput.additionalContext, /- formatMoney is no longer exported and has indexed external references/);
 });
 
 test("analyze --json is complete when piped, even past 64 KB", async () => {

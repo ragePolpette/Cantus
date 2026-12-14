@@ -76,10 +76,10 @@ export function registerClaudeMcp(root: string, cmd = mcpCommand()): { ok: boole
   return { ok: run.status === 0, message: run.out.trim().split(/\r?\n/).slice(-1)[0] ?? "" };
 }
 
-/** The block to paste in Codex's configuration (it is global, so one project per entry): read-only analysis. */
-export function codexBlock(root: string, cmd = mcpCommand()): string {
+/** Stdio starts in the client workspace. Leave the root unpinned so a new session can use its own worktree. */
+export function codexBlock(cmd = mcpCommand()): string {
   const quote = (value: string) => JSON.stringify(value);
-  return `[mcp_servers.cantus]\ncommand = ${quote(cmd.command)}\nargs = [${[...cmd.args, "--read-only", "-C", path.resolve(root)].map(quote).join(", ")}]`;
+  return `[mcp_servers.cantus]\ncommand = ${quote(cmd.command)}\nargs = [${[...cmd.args, "--read-only"].map(quote).join(", ")}]`;
 }
 
 /** The two commands that install the plugin, which gives hooks and the skill besides the MCP server. */
@@ -98,24 +98,12 @@ export function openBrowser(url: string, platform: NodeJS.Platform = process.pla
   }
 }
 
-/** A block folder of a project already carries notes written by Cantus (the person accepted them before). */
-export function hasGeneratedNotes(root: string, folders: string[], marker: string): boolean {
-  for (const folder of folders) {
-    for (const name of ["AGENTS.md", "CLAUDE.md"]) {
-      try {
-        if (fs.readFileSync(path.join(root, folder, name), "utf8").includes(marker)) return true;
-      } catch {
-        // not there
-      }
-    }
-  }
-  return false;
-}
-
-/** Specialists written by Cantus are already in `.claude/agents` (the person accepted them before). */
-export function hasExportedAgents(root: string): boolean {
+/** The project already has specialists for this runtime. */
+export function hasExportedAgents(root: string, command: "claude" | "codex" = "claude"): boolean {
+  const extension = command === "codex" ? ".toml" : ".md";
   try {
-    return fs.readdirSync(path.join(root, ".claude", "agents")).some((name) => /^(block|group)-.*\.md$/.test(name));
+    return fs.readdirSync(path.join(root, `.${command}`, "agents")).some((name) =>
+      /^(block-|group-|cantus-scope)/.test(name) && name.endsWith(extension));
   } catch {
     return false;
   }

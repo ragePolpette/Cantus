@@ -98,7 +98,7 @@ export function readChanges(root: string, since?: string): Changes {
 }
 
 /** The commit checked out and how many files differ from it (staged, unstaged, untracked); undefined outside git. */
-export function gitPosition(root: string): { commit?: string; uncommitted: number } | undefined {
+export function gitPosition(root: string): { commit?: string; branch?: string; uncommitted: number } | undefined {
   try {
     // One entry per file: a rename counts as a deletion and an addition, as in readChanges.
     // Cantus's own files are not work to commit with the code (the map is said apart: see readChanges).
@@ -110,7 +110,13 @@ export function gitPosition(root: string): { commit?: string; uncommitted: numbe
     } catch {
       commit = undefined; // no commit yet
     }
-    return { ...(commit ? { commit } : {}), uncommitted: status.length };
+    let branch: string | undefined;
+    try {
+      branch = git(root, ["symbolic-ref", "--short", "HEAD"]).trim() || undefined;
+    } catch {
+      // Detached HEAD.
+    }
+    return { ...(commit ? { commit } : {}), ...(branch ? { branch } : {}), uncommitted: status.length };
   } catch {
     return undefined;
   }

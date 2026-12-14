@@ -56,7 +56,7 @@ test("Rust: a changed signature is a breaking change, and the hook warns", () =>
   const lib = path.join(root, "crates/matcher/src/lib.rs");
   fs.writeFileSync(lib, fs.readFileSync(lib, "utf8").replace("pub fn new(start: usize, end: usize) -> Match {", "pub fn new(start: usize, end: usize, strict: bool) -> Match {"));
   const hook = handleHook("post-edit", { cwd: root, tool_name: "Edit", tool_input: { file_path: lib } }, root);
-  assert.match(hook.hookSpecificOutput.additionalContext, /- Match: changed: new; other blocks use it here: crates\/app\/src\/main\.rs:9, crates\/app\/src\/main\.rs:10, crates\/searcher\/src\/lib\.rs:17\s*$/m);
+  assert.match(hook.hookSpecificOutput.additionalContext, /- Match: changed: new; the changed members have indexed external references/);
   const findings = findBreakingChanges(before, analyze(root, { skipGit: true }), "crates-matcher");
   assert.equal(findings.length, 1);
   assert.match(findings[0].message, /^Match changed from `pub struct Match \{[^`]*` to `pub struct Match \{[^`]*strict: bool/);
