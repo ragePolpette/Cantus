@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import { createCodexRunner } from "../dist/run/codex-runner.js";
 
@@ -11,7 +12,13 @@ async function collect(session) {
 
 test("Codex adapter selects the read-only profile and records usage once", async () => {
   const runner = createCodexRunner(async (options, thread) => {
-    assert.ok(options.configOverrides.includes("mcp_servers={}"));
+    const servers = options.configOverrides.filter((item) => item.startsWith("mcp_servers="));
+    assert.equal(servers.length, 1);
+    const [server] = servers;
+    assert.match(server, /^mcp_servers=\{cantus=\{command=/);
+    const args = JSON.parse(/,args=(\[.*?\])\}\}$/.exec(server)[1]);
+    assert.deepEqual(args.slice(1), ["mcp", "--read-only", "-C", request.cwd]);
+    assert.equal(path.basename(args[0]), "cli.js");
     assert.equal(thread.sandboxMode, "read-only");
     assert.equal(thread.approvalPolicy, "never");
     assert.equal(thread.networkAccessEnabled, false);

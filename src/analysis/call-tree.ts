@@ -4,10 +4,12 @@ import type * as TS from "@typescript/typescript6";
 import { findWorkspacePackages, matchNote, normalizeInclude, type Analysis, type CallSite } from "./analyze.js";
 import { createResolver, toPosix } from "./resolve.js";
 import { readSourceText } from "./text-cache.js";
+import { pageNotes, pageRows } from "./page.js";
 import type { ArchModel } from "../model/index.js";
 
 type Direction = "callers" | "callees";
-type Node = { id: string; file: string; name?: string; line?: number };
+type Node = { id: string; file: string; name?: string; line?: number; column?: number };
+type Position = { file: string; line: number; column: number };
 type Edge = { from: string; to: string; line: number; column: number; site?: CallSite };
 type Graph = { nodes: Map<string, Node>; incoming: Map<string, Edge[]>; outgoing: Map<string, Edge[]> };
 type SymbolGraph = Graph & { aliases: Array<{ file: string; name: string; id: string }> };
@@ -46,7 +48,7 @@ function fileGraph(analysis: Analysis): Graph {
   return makeGraph(nodes, edges);
 }
 
-function symbolGraph(analysis: Analysis, model?: ArchModel): SymbolGraph {
+function symbolGraph(analysis: Analysis, model?: ArchModel, position?: Position): SymbolGraph & { selected?: Node } {
   const ts = typescript();
   const extensions = new Map<string, TS.Extension>([
     [".ts", ts.Extension.Ts], [".tsx", ts.Extension.Tsx], [".mts", ts.Extension.Mts], [".cts", ts.Extension.Cts],
@@ -88,10 +90,13 @@ function symbolGraph(analysis: Analysis, model?: ArchModel): SymbolGraph {
   const remember = (declaration: TS.Node, name: string): Node => {
     const source = declaration.getSourceFile();
     const file = relative(source.fileName);
-    const id = `${file}:${declaration.getStart(source)}`;
+    const id = `${file}:${declaration.getStart(source)}:${declaration.kind}`;
     const existing = nodes.get(id);
     if (existing) return existing;
-    const node = { id, file, name, line: location(declaration).line };
+    const namedDeclaration = "name" in declaration && declaration.name && typeof declaration.name === "object" ? declaration.name as TS.Node : declaration;
+    const start = location(declaration);
+    const namePosition = location(namedDeclaration);
+    const node = { id, file, name, line: start.line, column: namePosition.line === start.line ? namePosition.column : start.column };
     nodes.set(id, node);
     return node;
   };
@@ -132,6 +137,34 @@ function symbolGraph(analysis: Analysis, model?: ArchModel): SymbolGraph {
     if (ts.isFunctionLike(node)) return remember(node, nameOf(node));
     return undefined;
   };
+  const atSite = (file: string, line: number, column: number) => `${file}\0${line}\0${column}`;
+  const endpointFiles = new Map<string, string[]>();
+  const endpoints = new Map(analysis.endpoints.map((endpoint) => {
+    const id = `http:${endpoint.file}:${endpoint.line}:${endpoint.handler}`;
+    const node = { id, file: endpoint.file, name: endpoint.handler, line: endpoint.line, column: endpointColumn(analysis.root, endpoint, endpointFiles) };
+    nodes.set(id, node);
+    return [id, node];
+  }));
+  const httpSites = new Map<string, CallSite[]>();
+  for (const site of analysis.callSites) {
+    if (site.via !== "http") continue;
+    const key = atSite(site.file, site.line, site.column);
+    const group = httpSites.get(key) ?? [];
+    group.push(site);
+    httpSites.set(key, group);
+  }
+  const httpEdges = new Map<string, Edge[]>();
+  for (const call of analysis.httpCalls) {
+    const key = atSite(call.file, call.line, call.column);
+    const sites = httpSites.get(key);
+    if (!sites) continue;
+    const targets = (call.handlers ?? []).flatMap((handler) => {
+      const to = `http:${handler.file}:${handler.line}:${handler.handler}`;
+      const site = sites.find((item) => item.targetFile === handler.file && item.symbol === handler.handler);
+      return site && endpoints.has(to) ? [{ from: "", to, line: call.line, column: call.column, site }] : [];
+    });
+    if (targets.length) httpEdges.set(key, [...(httpEdges.get(key) ?? []), ...targets]);
+  }
   const visit = (node: TS.Node, owner: Node): void => {
     if (ts.isFunctionLike(node)) {
       const scope = canonical(node);
@@ -144,6 +177,8 @@ function symbolGraph(analysis: Analysis, model?: ArchModel): SymbolGraph {
       const symbol = unalias(checker.getSymbolAtLocation(node.expression));
       const target = canonical(signature?.declaration) ?? canonical(symbol?.valueDeclaration);
       if (target) edges.push({ from: owner.id, to: target.id, ...location(node.expression) });
+      const { line, column } = location(node);
+      for (const edge of httpEdges.get(atSite(owner.file, line, column)) ?? []) edges.push({ ...edge, from: owner.id });
     }
     ts.forEachChild(node, (child) => visit(child, owner));
   };
@@ -158,7 +193,67 @@ function symbolGraph(analysis: Analysis, model?: ArchModel): SymbolGraph {
       if (target) aliases.push({ file, name: exported.name, id: target.id });
     }
   }
-  return { ...makeGraph(nodes, edges), aliases };
+  let selected: Node | undefined;
+  if (position) {
+    const source = program.getSourceFile(path.join(analysis.root, position.file));
+    if (source) {
+      const starts = source.getLineStarts();
+      const start = starts[position.line - 1];
+      const offset = start === undefined ? -1 : start + position.column - 1;
+      const end = starts[position.line] ?? source.end + 1;
+      if (start !== undefined && offset >= start && offset < end) {
+        const innermost = (node: TS.Node): TS.Node => {
+          const child = ts.forEachChild(node, (part) => part.getStart(source) <= offset && offset < part.end ? part : undefined);
+          return child ? innermost(child) : node;
+        };
+        const target = innermost(source);
+        const binding = unalias(checker.getSymbolAtLocation(target));
+        const declaration = binding?.valueDeclaration ?? binding?.declarations?.[0];
+        if (declaration && binding && files.has(relative(declaration.getSourceFile().fileName))) {
+          selected = canonical(declaration) ?? remember(declaration, binding.name);
+        }
+      }
+    }
+  }
+  return { ...makeGraph(nodes, edges), aliases, selected };
+}
+
+type PositionedSymbol = { name: string; file: string; line: number; column?: number; calls: Array<Position & { kind: string }> };
+const positionCache = new WeakMap<Analysis, Map<string, PositionedSymbol>>();
+
+export function symbolAtPosition(analysis: Analysis, position: Position, model?: ArchModel): PositionedSymbol {
+  const positions = positionCache.get(analysis) ?? new Map<string, PositionedSymbol>();
+  const key = `${position.file}:${position.line}:${position.column}`;
+  const cached = positions.get(key);
+  if (cached) return cached;
+  const built = symbolGraph(analysis, model, position);
+  // A later symbol query can reuse the graph without holding the compiler program in memory.
+  symbolCache.set(analysis, built);
+  const target = built.selected;
+  if (!target?.name || !target.line) throw new Error(`No indexed JavaScript or TypeScript declaration at ${position.file}:${position.line}:${position.column}.`);
+  const calls = (built.incoming.get(target.id) ?? []).map(({ from, line, column }) => ({ file: built.nodes.get(from)!.file, line, column, kind: "resolved-call" }));
+  const answer = { name: target.name, file: target.file, line: target.line, column: target.column, calls };
+  if (positions.size >= 32) positions.delete(positions.keys().next().value!);
+  positions.set(key, answer);
+  positionCache.set(analysis, positions);
+  return answer;
+}
+
+function endpointColumn(root: string, endpoint: Analysis["endpoints"][number], files: Map<string, string[]>): number | undefined {
+  try {
+    let source = files.get(endpoint.file);
+    if (!source) {
+      source = readSourceText(path.join(root, endpoint.file)).split(/\r?\n/);
+      files.set(endpoint.file, source);
+    }
+    const line = source[endpoint.line - 1];
+    const shortName = endpoint.handler.split(".").at(-1)?.replace(/[^\p{L}\p{N}_]/gu, "");
+    if (!shortName || !line) return undefined;
+    const match = new RegExp(`\\b${shortName}\\s*\\(`).exec(line);
+    return match ? match.index + 1 : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function selectSymbol(graph: SymbolGraph, symbol: string, file?: string, line?: number): Node {
@@ -173,7 +268,7 @@ function selectSymbol(graph: SymbolGraph, symbol: string, file?: string, line?: 
   const candidates = [...matches.values()].filter((node) => !line || line === node.line);
   if (candidates.length === 1) return candidates[0];
   const target = `${symbol}${file ? ` in ${file}` : ""}${line ? ` at line ${line}` : ""}`;
-  if (candidates.length === 0) throw new Error(`No indexed JavaScript or TypeScript callable matches ${target}. Pass a file alone for indexed references between files.`);
+  if (candidates.length === 0) throw new Error(`No indexed JavaScript or TypeScript callable or HTTP handler matches ${target}. Pass a file alone for indexed references between files.`);
   const locations = candidates.slice(0, 10).map((node) => `${node.file}:${node.line}`).join(", ");
   throw new Error(`Several callables match ${target}: ${locations}. Pass file and, if needed, line.`);
 }
@@ -197,7 +292,7 @@ function traverse(graph: Graph, root: string, direction: Direction, maxDepth = I
   return rows;
 }
 
-export function renderCallTree(analysis: Analysis, query: CallTreeQuery, model?: ArchModel, fingerprint?: string): string {
+export function callTreePage(analysis: Analysis, query: CallTreeQuery, model?: ArchModel, fingerprint?: string) {
   let graph: Graph;
   let root: Node | undefined;
   if (query.symbol) {
@@ -221,18 +316,26 @@ export function renderCallTree(analysis: Analysis, query: CallTreeQuery, model?:
   const header = [
     `# ${query.symbol ? "Static call graph" : "Indexed file references"} for ${label(root)}`,
     query.symbol
-      ? "JavaScript and TypeScript calls and constructors resolved to declarations in analyzed project files. Dynamic targets and calls outside that scope can be absent."
+      ? "JS/TS calls resolved to declarations and indexed HTTP links to handlers. HTTP edges are inferred from routes. Calls inside backend handlers and dynamic targets can be absent."
       : "Edges are indexed uses between files, including references such as types and links. Paths through files do not establish which function invoked the next one.",
     `Direction: ${query.direction}. Depth: ${query.depth ?? "unlimited"}.${fingerprint ? ` Snapshot: ${fingerprint}.` : ""}`,
   ];
-  if (rows.length === 0) return [...header, "No indexed edges in this direction."].join("\n");
-  if (query.offset >= rows.length) throw new Error(`Offset ${query.offset} is outside the graph's ${rows.length} edges.`);
-  const end = Math.min(query.offset + query.limit, rows.length);
-  const page = rows.slice(query.offset, end).map(({ direction, depth, edge }) => {
-    const from = graph.nodes.get(edge.from)!;
-    const to = graph.nodes.get(edge.to)!;
-    const detail = edge.site ? ` (${edge.site.via}, ${edge.site.symbol})${matchNote(edge.site)}` : "";
-    return `- ${direction} depth ${depth}: ${label(from)} → ${label(to)} at ${from.file}:${edge.line}:${edge.column}${detail}`;
+  if (query.offset > 0 && query.offset >= rows.length) throw new Error(`Offset ${query.offset} is outside the graph's ${rows.length} edges.`);
+  const rowsWithNodes = rows.map(({ direction, depth, edge }) => ({
+    direction, depth, from: graph.nodes.get(edge.from)!, to: graph.nodes.get(edge.to)!,
+    line: edge.line, column: edge.column, via: edge.site?.via ?? "call",
+    match: edge.site?.match ?? "certain", symbol: edge.site?.symbol,
+  }));
+  const { items, page } = pageRows(rowsWithNodes, query.offset, query.limit);
+  const lines = items.map(({ direction, depth, from, to, line, column, via, match, symbol }) => {
+    const detail = via === "call" ? "" : ` (${via}, ${symbol})${matchNote({ match })}`;
+    return `- ${direction} depth ${depth}: ${label(from)} → ${label(to)} at ${from.file}:${line}:${column}${detail}`;
   });
-  return [...header, `Edges ${query.offset + 1}–${end} of ${rows.length}.`, ...page, ...(end < rows.length ? [`Next offset: ${end}.`] : [])].join("\n");
+  const end = page.nextOffset ?? rows.length;
+  const summary = rows.length > 0 ? `Edges ${page.offset + 1}–${end} of ${rows.length}.` : "No indexed edges in this direction.";
+  return { text: [...header, summary, ...lines, ...pageNotes(page)].join("\n"), structured: { root, items, page } };
+}
+
+export function renderCallTree(analysis: Analysis, query: CallTreeQuery, model?: ArchModel, fingerprint?: string): string {
+  return callTreePage(analysis, query, model, fingerprint).text;
 }

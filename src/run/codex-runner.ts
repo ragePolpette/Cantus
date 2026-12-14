@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import type { Codex, CodexOptions, ThreadOptions, TurnOptions, ThreadEvent } from "@openai/codex-sdk";
 import type { Runner, RunnerMessage } from "./tasks.js";
 
@@ -24,8 +25,11 @@ export function createCodexRunner(start: StartThread): Runner {
       if (!readOnly && request.isolation !== "worktree") throw new Error("Codex edits require a Cantus worktree.");
       const signal = AbortSignal.any([request.abort.signal, AbortSignal.timeout(15 * 60 * 1000)]);
       signal.throwIfAborted();
+      const cli = fileURLToPath(new URL("../cli.js", import.meta.url));
+      // Replace the entire table inherited from Codex. The local analyzer is the only MCP server in this run.
+      const server = `mcp_servers={cantus={command=${JSON.stringify(process.execPath)},args=${JSON.stringify([cli, "mcp", "--read-only", "-C", request.cwd])}}}`;
       const thread = await start(
-        { configOverrides: ["mcp_servers={}", "features.plugins=false", "sandbox_workspace_write.writable_roots=[]"] },
+        { configOverrides: [server, "features.plugins=false", "sandbox_workspace_write.writable_roots=[]"] },
         {
           workingDirectory: request.cwd,
           sandboxMode: readOnly ? "read-only" : "workspace-write",

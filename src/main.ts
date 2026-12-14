@@ -37,6 +37,7 @@ import { buildViewData, renderViewHtml } from "./outputs/view.js";
 import { renderMermaid } from "./outputs/mermaid.js";
 import { claudeCodeRunner } from "./run/sdk-runner.js";
 import { builtInRunner } from "./run/runners.js";
+import { renderVerifyChecks, verifyChecks } from "./run/verify-checks.js";
 import { withCheckout } from "./run/verify-head.js";
 import { needsAction, planVerification, prepareVerification, renderReviewText, worthSending } from "./run/verify.js";
 import { readServeInfo } from "./state/serve-info.js";
@@ -150,6 +151,7 @@ Commands:
                        also serves the live map (see the open_map tool)
       --no-ui          Do not serve the live map
       --read-only      Expose only analysis tools and skip the live map
+      --trust          Allow the local Roslyn server to load this C# checkout on request
       --channels       Enable Claude Code channel notifications
   snapshot             Paginated analysis JSON (--kind, --offset, --limit)
   agents               Write one Claude Code subagent per block to .claude/agents/
@@ -191,6 +193,8 @@ Commands:
                        stderr, the report on stdout; exits 1 if it found a blocker or major problem,
                        or could not finish. Compares with the last commit when there is uncommitted
                        work, else with where this branch left main
+      --checks-only    Run static checks and configured commands without a model
+      --check <names>  With --checks-only: choose comma-separated names from agent.checks
       --base <ref>     Compare with a commit, branch or tag instead
       --about "<text>" What the work was meant to do (the author's request); without it the reviewer
                        judges the changes on their own
@@ -298,6 +302,7 @@ async function main(argv: string[]): Promise<number> {
       about: { type: "string" },
       tests: { type: "string" },
       "no-tests": { type: "boolean" },
+      "checks-only": { type: "boolean" },
       "dry-run": { type: "boolean" },
       "fail-on": { type: "string" },
       trust: { type: "boolean" },
@@ -322,7 +327,7 @@ async function main(argv: string[]): Promise<number> {
   projectRoot = root;
   verbose = !!values.verbose;
   // On stderr: stdout carries the MCP protocol and the hooks' output.
-  const migrated = migrateLegacyDir(root);
+  const migrated = command === "mcp" && values["read-only"] ? [] : migrateLegacyDir(root);
   if (migrated.length) console.error(`Cantus (formerly ArchFlow): moved ${migrated.join(", ")}. Commit the move with your code.`);
 
   switch (command) {
@@ -373,7 +378,7 @@ async function main(argv: string[]): Promise<number> {
     case "doc":
       return cmdDoc(root, args, { block: values.block, group: values.group, common: values.common, description: values.description });
     case "mcp":
-      return cmdMcp(root, { ui: !values["no-ui"] && !values["read-only"], readOnly: values["read-only"], channels: values.channels, port: parsePort(values.port), runner: values.runner });
+      return cmdMcp(root, { ui: !values["no-ui"] && !values["read-only"], readOnly: values["read-only"], trustRoslyn: values.trust, channels: values.channels, port: parsePort(values.port), runner: values.runner });
     case "snapshot":
       console.log(JSON.stringify(snapshotPage(new ProjectState(root).get(), (values.kind ?? "blocks") as SnapshotKind, Number(values.offset ?? 0), Number(values.limit ?? 25)), null, 2));
       return 0;
@@ -544,7 +549,7 @@ async function cmdInit(root: string, options: InitOptions): Promise<number> {
       say("·", `Claude Code: not connected yet. Best: the plugin (hooks and the skill too):\n    ${PLUGIN_COMMANDS.join("\n    ")}\n  or only the MCP server: cantus init --mcp`);
     }
   } else say("·", "Claude Code was not found on the PATH; skipped.");
-  if (hasCommand("codex")) say("·", `Codex is global, so it is not edited here. To give it read-only analysis of this project, add to its config.toml:\n${codexBlock(root).replace(/^/gm, "    ")}`);
+  if (hasCommand("codex")) say("·", `For read-only analysis from the Codex session’s working directory, add this to its config.toml:\n${codexBlock().replace(/^/gm, "    ")}`);
 
   // 5. The live map.
   if (dry || options.noServe) {
@@ -858,8 +863,8 @@ async function cmdRefine(root: string, only: string | undefined, options: Record
   return 0;
 }
 
-async function cmdMcp(root: string, options: { ui: boolean; readOnly?: boolean; channels?: boolean; port?: number; runner?: string }): Promise<number> {
-  const state = new ProjectState(root);
+async function cmdMcp(root: string, options: { ui: boolean; readOnly?: boolean; trustRoslyn?: boolean; channels?: boolean; port?: number; runner?: string }): Promise<number> {
+  const state = new ProjectState(root, { readOnly: options.readOnly });
   let mapUrl: string | undefined;
   let mapServer: MapServer | undefined;
   // Binding the live map does not analyze the project. The browser's first request needs the analysis.
@@ -876,7 +881,7 @@ async function cmdMcp(root: string, options: { ui: boolean; readOnly?: boolean; 
   let starting: Promise<void> | undefined;
   const ensureMap = () => starting ??= startMap();
   await runStdioServer(root, {
-    state, readOnly: options.readOnly, channels: options.channels, mapUrl: () => mapUrl, mapToken: () => mapServer?.token,
+    state, readOnly: options.readOnly, trustRoslyn: options.trustRoslyn, channels: options.channels, mapUrl: () => mapUrl, mapToken: () => mapServer?.token,
     ...(options.ui ? {
       startMap: ensureMap,
       onInitialized: () => {
@@ -976,6 +981,28 @@ async function cmdVerify(root: string, options: Record<string, string | boolean 
 }
 
 async function verifyIn(root: string, options: Record<string, string | boolean | undefined>): Promise<number> {
+  if (options["checks-only"]) {
+    if (options.request) throw new UsageError("--checks-only verifies the current checkout. Use --base to select a comparison.");
+    const state = new ProjectState(root);
+    const worktree = options.base ? undefined : worktreeVerifyContext(root);
+    const names = typeof options.check === "string" ? options.check.split(",").map((name) => name.trim()).filter(Boolean) : undefined;
+    if (names?.length === 0) throw new UsageError("--check needs one or more names from agent.checks.");
+    const abort = new AbortController();
+    const interrupt = () => abort.abort();
+    process.once("SIGINT", interrupt);
+    try {
+      const report = await verifyChecks(state, {
+        base: typeof options.base === "string" ? options.base : worktree?.base,
+        tests: options["no-tests"] ? false : options.tests as string | undefined,
+        names, dryRun: !!options["dry-run"], signal: abort.signal,
+      });
+      console.log(options.json ? JSON.stringify(report, null, 2) : renderVerifyChecks(report));
+      return options["dry-run"] ? 0 : report.verdict === "passed" ? 0 : 1;
+    } finally {
+      process.off("SIGINT", interrupt);
+    }
+  }
+  if (options.check) throw new UsageError("--check with verify requires --checks-only.");
   const number = (name: string) => {
     if (options[name] === undefined) return undefined;
     const value = Number(options[name]);

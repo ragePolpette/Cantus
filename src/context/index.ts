@@ -715,6 +715,8 @@ const CALLER_LINES = 80;
 const TEST_FILES_SHOWN = 5;
 
 export interface CallerRenderOptions {
+  /** Stop after this many lines. Paginated callers already have a size bound. */
+  maxLines?: number;
   /** Caller files listed for each symbol before "… N more" (default 8). */
   perSymbol?: number;
   /** `summary` (default): call sites in test files are counted on one line; `full`: listed like the rest. */
@@ -732,7 +734,7 @@ export function renderCallers(callers: CallSite[], options: CallerRenderOptions 
   for (const site of distinctCalls(callers)) bySymbol.set(site.symbol, [...(bySymbol.get(site.symbol) ?? []), site]);
   const lines: string[] = [];
   for (const [symbol, sites] of [...bySymbol.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (lines.length >= CALLER_LINES) {
+    if (lines.length >= (options.maxLines ?? CALLER_LINES)) {
       lines.push(`- … more symbols with callers (use the callers tool)`);
       break;
     }

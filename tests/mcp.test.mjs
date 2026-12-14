@@ -270,7 +270,7 @@ test("read tools say what the answer reflects: analysis time, commit, uncommitte
   const { client, call } = await connect(t, root);
   const result = await client.callTool({ name: "map", arguments: {} });
   const text = result.content.map((part) => part.text).join("\n");
-  assert.match(text, new RegExp(`\\n\\n\\(Cantus: analysis of \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC, commit ${commit}, 1 uncommitted file\\(s\\) included\\)$`));
+  assert.match(text, new RegExp(`Cantus: analysis of .* UTC, root .*?, branch main, commit ${commit}, 1 uncommitted file\\(s\\) included, snapshot [a-f0-9]{64}`));
   assert.equal(result._meta.cantus.commit, commit);
   assert.equal(result._meta.cantus.uncommittedFiles, 1);
   assert.ok(Date.parse(result._meta.cantus.analyzedAt) > 0);
@@ -308,6 +308,7 @@ test("read-only MCP pages are structured, bounded and shared with the CLI", asyn
   const next = (await client.callTool({ name: "snapshot", arguments: { kind: "api", limit: 1, offset: first.page.nextOffset } })).structuredContent;
   assert.notDeepEqual(first.items, next.items);
   assert.equal(first.analysis.fingerprint, next.analysis.fingerprint);
+  assert.equal(fs.existsSync(path.join(root, ".cantus/cache/index.json")), false);
   const result = execFileSync(process.execPath, [cli, "snapshot", "-C", root, "--kind", "api", "--limit", "1"], { encoding: "utf8" });
   assert.deepEqual(JSON.parse(result).items, first.items);
   assert.equal((await client.callTool({ name: "snapshot", arguments: { limit: 101 } })).isError, true);
@@ -326,4 +327,62 @@ test("symbol_context in read-only MCP lists a definition and callers without a f
   assert.match(answer, /Related tests/);
   assert.match(answer, /Use block_context/);
   assert.doesNotMatch(answer, /This briefing:|Other blocks/);
+});
+
+test("analysis, pagination and source lookup all use the selected worktree", async (t) => {
+  const root = mappedShop();
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" });
+  git("init", "-b", "main");
+  git("add", "-A");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-m", "Fixture");
+  const worktree = root + "-feature";
+  git("worktree", "add", "-b", "feature/probe", worktree);
+  t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+  const file = "src/orders/quote.ts";
+  fs.writeFileSync(path.join(worktree, file), "export function worktreeQuote(n: number) { return n * 2; }\n");
+  for (let index = 0; index < 45; index++) {
+    fs.writeFileSync(path.join(worktree, "src/web", `quote-${index}.ts`),
+      'import { worktreeQuote as amount } from "../orders/quote.js";\nexport const total = amount(2);\n');
+  }
+  const { client } = await connect(t, root);
+  const tool = (name, args) => client.callTool({ name, arguments: args });
+  const symbol = await tool("symbol_context", { file: "src/web/quote-0.ts", line: 2, column: 23, worktree: "feature/probe" });
+  assert.equal(symbol.isError, undefined, JSON.stringify(symbol));
+  assert.equal(symbol.structuredContent.definition.file, file);
+  assert.equal(symbol.structuredContent.symbol, "worktreeQuote");
+  assert.equal(symbol.structuredContent.checkout.root, worktree);
+  assert.equal(symbol.structuredContent.checkout.branch, "feature/probe");
+  const page = await tool("callers", { symbol: "worktreeQuote", file, worktree, limit: 40 });
+  const first = page.structuredContent;
+  assert.equal(first.page.total, 45);
+  assert.equal(first.callers.length, 40);
+  const rest = await tool("callers", { symbol: "worktreeQuote", file, worktree, offset: first.page.nextOffset, fingerprint: first.checkout.fingerprint });
+  assert.equal(rest.structuredContent.callers.length, 5);
+  assert.equal(rest.structuredContent.page.nextOffset, undefined);
+
+  const missing = await tool("symbol_context", { symbol: "worktreeQuote" });
+  assert.equal(missing.structuredContent.status, "not-indexed");
+  assert.equal(missing.structuredContent.checkout.branch, "main");
+  const wrongSnapshot = await tool("callers", { symbol: "worktreeQuote", fingerprint: first.checkout.fingerprint });
+  assert.equal(wrongSnapshot.isError, true);
+});
+
+test("call_tree connects TypeScript callers, HTTP and the C# handler", async (t) => {
+  const { client } = await connect(t, copyFixture("demo"));
+  const tool = (name, args) => client.callTool({ name, arguments: args });
+  const from = await tool("call_tree", { symbol: "start", file: "src/web/app.ts", direction: "callees" });
+  assert.equal(from.isError, undefined, JSON.stringify(from));
+  const edge = from.structuredContent.items.find((item) => item.via === "http");
+  assert.equal(edge.from.name, "listProducts");
+  assert.equal(edge.to.name, "ProductsController.List");
+  assert.equal(edge.depth, 2);
+  assert.equal(edge.match, "likely");
+  assert.ok(edge.to.column > 1);
+  const incoming = await tool("call_tree", { symbol: edge.to.name, file: edge.to.file, direction: "callers" });
+  assert.ok(incoming.structuredContent.items.some((item) => item.from.name === "start" && item.depth === 2));
+  const context = await tool("symbol_context", { symbol: edge.to.name, file: edge.to.file });
+  assert.ok(context.structuredContent.references.some((ref) => ref.kind === "http (likely)"));
+  const semantic = await tool("symbol_context", { file: edge.to.file, line: edge.to.line, column: edge.to.column });
+  assert.equal(semantic.isError, true);
+  assert.match(semantic.content[0].text, /--trust/);
 });

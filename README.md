@@ -44,7 +44,7 @@ claude plugin marketplace add ragePolpette/Cantus
 claude plugin install cantus@cantus
 ```
 
-Run `cantus index` in the project to build or refresh the index used by Claude Code hooks. The MCP server analyzes on request. Codex can connect to the [read-only MCP profile](docs/INIT.md).
+Run `cantus index` in the project to build or refresh the index used by Claude Code hooks. The MCP server analyzes on request. Codex can connect to the [read-only MCP profile](docs/INIT.md). Cantus starts that profile in the task's worktree when it runs Codex itself.
 
 ## Start
 
@@ -67,6 +67,7 @@ Then, as you need them:
 cantus agents             # one Claude Code specialist subagent per block
 cantus impact src-orders  # what a change there can reach
 cantus diff               # what your branch changes in the map, for a pull request
+cantus verify --checks-only --check typecheck,tests # run named checks from the project's map
 cantus view --svg         # the map as a still picture (SVG), for a README or a post
 cantus mermaid --markdown # the block graph as a Mermaid flowchart
 cantus check              # findings and analysis problems; exits 1 on errors
@@ -96,7 +97,7 @@ In a distinct breaking-change check, `cantus diff HEAD --fail-on breaking` block
 - [Benchmark directory](benchmark/) for the suite index and scripts.
 - [Method and reproduction commands](benchmark/publication/README.md) and [raw data](benchmark/publication/results.json) for the results above.
 - [Earlier language-server comparisons](benchmark/README.md#historical-cross-file-reference-results) for Python, Go, Rust and C#.
-- [Agent workflow pilot](benchmark/agent-workflows/README.md) for the Codex A/B harness. All 12 attempts stopped during sandbox startup, so there are no scored token, speed or quality results.
+- [Agent workflow pilots](benchmark/agent-workflows/README.md) for the Codex impact and edit A/B harnesses. All 12 attempts stopped during sandbox startup, so there are no scored token, speed or quality results.
 
 ## Verification and limits
 
@@ -139,7 +140,7 @@ For a semantic C# lookup, set `CANTUS_ROSLYN_PATH` locally to the absolute path 
 cantus csharp references src/Orders.cs 12 16 --solution App.sln --trust
 ```
 
-Use `definition`, `implementation` or `references` with a 1-based line and UTF-16 column. The command accepts a solution or project in the workspace and outputs JSON. Omitting `--solution` uses the server's project discovery. Run this command only on trusted projects, since Roslyn can execute project code. The semantic lookup is separate from the static analysis and runs on demand.
+Use `definition`, `implementation` or `references` with a 1-based line and UTF-16 column. The command accepts a solution or project in the workspace and outputs JSON. Omitting `--solution` uses the server's project discovery. Run this command only on trusted projects, since Roslyn can execute project code. To use the same lookup over MCP, start `cantus mcp --read-only --trust` in the trusted checkout and pass `file`, `line` and `column` to `symbol_context`. The indexed HTTP edges remain available through `call_tree`.
 
 ## License
 

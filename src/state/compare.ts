@@ -11,13 +11,15 @@ export interface CompareOptions {
   base?: string;
   /** A branch, tag or commit to compare to. Default: the working tree, uncommitted work included. */
   head?: string;
+  /** Keep cache files out of the selected checkout. */
+  readOnly?: boolean;
 }
 
-function sideOf(dir: string, label: string, fallbackModel?: ArchModel): DeltaSide {
+function sideOf(dir: string, label: string, readOnly?: boolean, fallbackModel?: ArchModel): DeltaSide {
   // A map that is not committed yet on one side still describes both: blocks are then the same on each.
-  const model = loadModel(dir) ?? fallbackModel;
+  const model = loadModel(dir, { allowLegacy: readOnly }) ?? fallbackModel;
   // Declarations are compared by the shape oxc derives from the source, so no compiler is needed.
-  const analysis = analyze(dir, { model, skipGit: true, compilerFallback: "none" });
+  const analysis = analyze(dir, { model, skipGit: true, compilerFallback: "none", ...(readOnly ? { cache: false } : {}) });
   return {
     analysis,
     findings: check(analysis, model),
@@ -46,8 +48,8 @@ export function compareProject(root: string, options: CompareOptions = {}): MapD
   const headLabel = options.head ? `${options.head}@${headCommit!.slice(0, 7)}` : "working tree";
 
   const compare = (headDir: string) => {
-    const head = sideOf(headDir, headLabel);
-    return withCommit(root, baseCommit, (baseDir) => compareAnalyses(sideOf(baseDir, baseLabel, head.analysis.blocksInferred ? undefined : loadModel(headDir)), head));
+    const head = sideOf(headDir, headLabel, options.readOnly);
+    return withCommit(root, baseCommit, (baseDir) => compareAnalyses(sideOf(baseDir, baseLabel, true, head.analysis.blocksInferred ? undefined : loadModel(headDir, { allowLegacy: options.readOnly })), head));
   };
   return headCommit ? withCommit(root, headCommit, compare) : compare(root);
 }

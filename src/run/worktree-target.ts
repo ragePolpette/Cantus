@@ -50,7 +50,7 @@ export function resolveWorktree(root: string, name: string): WorktreeTarget {
   const found =
     worktrees.find((worktree) => worktree.branch === wanted) ??
     (byTask ? worktrees.find((worktree) => real(worktree.path) === real(byTask.path)) : undefined) ??
-    worktrees.find((worktree) => real(worktree.path) === asFolder);
+    worktrees.find((worktree) => real(worktree.path) === asFolder || real(path.join(worktree.path, prefix)) === asFolder);
   if (!found) {
     const names = worktrees.map((worktree) => worktree.branch ?? path.basename(worktree.path)).join(", ");
     throw new Error(`No worktree of this repository is "${wanted}". Its worktrees: ${names || "none"}.`);

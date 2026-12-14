@@ -22,7 +22,21 @@ function projectFile(root: string, file: string, extensions: string[]): string {
   return absolute;
 }
 
-export async function queryRoslyn(root: string, executable: string, solution: string | undefined, file: string, line: number, column: number, query: RoslynQuery, timeoutMs = 60_000) {
+export function queryRoslyn(root: string, executable: string, solution: string | undefined, file: string, line: number, column: number, query: RoslynQuery, timeoutMs = 60_000) {
+  return withRoslyn(root, executable, solution, file, line, column, async (ask) => ({ query, result: await ask(query) }), timeoutMs);
+}
+
+export function lookupRoslynSymbol(root: string, executable: string, solution: string | undefined, file: string, line: number, column: number, timeoutMs = 60_000) {
+  return withRoslyn(root, executable, solution, file, line, column, async (ask, supports) => {
+    const [definitions, references, implementations] = await Promise.all([ask("definition"), ask("references"), supports("implementation") ? ask("implementation") : []]);
+    return { definitions, references, implementations };
+  }, timeoutMs);
+}
+
+async function withRoslyn<T extends object>(
+  root: string, executable: string, solution: string | undefined, file: string, line: number, column: number,
+  lookup: (ask: (query: RoslynQuery) => Promise<unknown>, supports: (query: RoslynQuery) => boolean) => Promise<T>, timeoutMs: number,
+) {
   if (!path.isAbsolute(executable) || !fs.statSync(executable).isFile()) {
     throw new Error("CANTUS_ROSLYN_PATH must point to the absolute path of the roslyn-language-server executable.");
   }
@@ -62,8 +76,6 @@ export async function queryRoslyn(root: string, executable: string, solution: st
       processId: process.pid, rootUri, workspaceFolders: [{ uri: rootUri, name: path.basename(root) }],
       capabilities: { general: { positionEncodings: ["utf-16"] }, workspace: { workspaceFolders: true, configuration: true } },
     });
-    const provider = `${query === "references" ? "references" : query}Provider`;
-    if (!initialized.capabilities?.[provider]) throw new Error(`Roslyn does not advertise ${query} support.`);
     await rpc.sendNotification("initialized", {});
     if (target) {
       const targetUri = pathToFileURL(target).href;
@@ -72,13 +84,17 @@ export async function queryRoslyn(root: string, executable: string, solution: st
     }
     await rpc.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "csharp", version: 1, text } });
     await ready;
-    const result = await rpc.sendRequest<unknown>(methods[query], {
-      textDocument: { uri }, position: { line: line - 1, character: column - 1 },
-      ...(query === "references" ? { context: { includeDeclaration: false } } : {}),
-    });
+    const supports = (query: RoslynQuery) => !!initialized.capabilities?.[`${query}Provider`];
+    const result = await lookup((query) => {
+      if (!supports(query)) throw new Error(`Roslyn does not advertise ${query} support.`);
+      return rpc.sendRequest<unknown>(methods[query], {
+        textDocument: { uri }, position: { line: line - 1, character: column - 1 },
+        ...(query === "references" ? { context: { includeDeclaration: false } } : {}),
+      });
+    }, supports);
     await rpc.sendRequest("shutdown");
     await rpc.sendNotification("exit");
-    return { provider: "roslyn", query, result, warnings: [...warnings] };
+    return { provider: "roslyn" as const, ...result, warnings: [...warnings] };
   };
   try {
     return await Promise.race([run(), failed]);

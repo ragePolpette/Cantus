@@ -6,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { queryRoslyn } from "../dist/analysis/roslyn.js";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -28,7 +30,7 @@ const assert = require("node:assert/strict");
 const { createMessageConnection, StreamMessageReader, StreamMessageWriter } = require(${JSON.stringify(rpcModule)});
 const rpc = createMessageConnection(new StreamMessageReader(process.stdin), new StreamMessageWriter(process.stdout));
 let opened = false;
-rpc.onRequest("initialize", () => ({ capabilities: { referencesProvider: true } }));
+rpc.onRequest("initialize", () => ({ capabilities: { definitionProvider: true, implementationProvider: true, referencesProvider: true } }));
 rpc.onNotification("initialized", () => {});
 rpc.onNotification("solution/open", ({ solution }) => {
   assert.equal(solution, ${JSON.stringify(pathToFileURL(path.join(fs.realpathSync(root), "App.sln")).href)});
@@ -41,8 +43,10 @@ rpc.onNotification("textDocument/didOpen", async () => {
 rpc.onRequest("textDocument/references", params => {
   assert.deepEqual(params.position, { line: 0, character: 6 });
   assert.equal(params.context.includeDeclaration, false);
-  return [{ uri: params.textDocument.uri }];
+  return [{ uri: params.textDocument.uri, range: { start: { line: 0, character: 6 } } }];
 });
+rpc.onRequest("textDocument/definition", params => ({ uri: params.textDocument.uri, range: { start: { line: 0, character: 6 } } }));
+rpc.onRequest("textDocument/implementation", params => [{ uri: params.textDocument.uri, range: { start: { line: 0, character: 6 } } }]);
 rpc.onRequest("shutdown", () => null);
 rpc.onNotification("exit", () => rpc.dispose());
 rpc.listen();
@@ -50,6 +54,24 @@ rpc.listen();
   const result = await queryRoslyn(root, executable, "App.sln", "Foo.cs", 1, 7, "references", 3000);
   assert.deepEqual(result, {
     provider: "roslyn", query: "references", warnings: [],
-    result: [{ uri: pathToFileURL(path.join(fs.realpathSync(root), "Foo.cs")).href }],
+    result: [{ uri: pathToFileURL(path.join(fs.realpathSync(root), "Foo.cs")).href, range: { start: { line: 0, character: 6 } } }],
   });
+
+  const client = new Client({ name: "roslyn-probe", version: "1" });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath,
+    args: [cli, "mcp", "-C", root, "--read-only", "--trust"],
+    env: { ...process.env, CANTUS_ROSLYN_PATH: executable },
+    stderr: "pipe",
+  }));
+  try {
+    const answer = await client.callTool({ name: "symbol_context", arguments: { file: "Foo.cs", line: 1, column: 7, solution: "App.sln" } });
+    assert.equal(answer.isError, undefined, JSON.stringify(answer));
+    assert.equal(answer.structuredContent.symbol, "Foo");
+    assert.equal(answer.structuredContent.definition.column, 7);
+    assert.equal(answer.structuredContent.implementationsTotal, 1);
+    assert.ok(answer.structuredContent.references.some(({ kind }) => kind === "roslyn-reference"));
+  } finally {
+    await client.close();
+  }
 });

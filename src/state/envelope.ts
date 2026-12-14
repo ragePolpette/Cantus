@@ -30,7 +30,7 @@ export function snapshotPage(snapshot: ProjectSnapshot, kind: SnapshotKind = "bl
   return {
     schemaVersion: 1, kind, items,
     analysis: {
-      analyzedAt: snapshot.analyzedAt, fingerprint: snapshot.fingerprint, position: snapshot.position,
+      root: analysis.root, analyzedAt: snapshot.analyzedAt, fingerprint: snapshot.fingerprint, position: snapshot.position,
       coverage: errors || warnings ? "partial" : "no-warnings-or-errors",
       confidence: "Static analysis. See diagnostics and each call site's match.",
     },

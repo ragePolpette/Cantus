@@ -76,10 +76,10 @@ export function registerClaudeMcp(root: string, cmd = mcpCommand()): { ok: boole
   return { ok: run.status === 0, message: run.out.trim().split(/\r?\n/).slice(-1)[0] ?? "" };
 }
 
-/** The block to paste in Codex's configuration (it is global, so one project per entry): read-only analysis. */
-export function codexBlock(root: string, cmd = mcpCommand()): string {
+/** Stdio starts in the client workspace. Leave the root unpinned so a new session can use its own worktree. */
+export function codexBlock(cmd = mcpCommand()): string {
   const quote = (value: string) => JSON.stringify(value);
-  return `[mcp_servers.cantus]\ncommand = ${quote(cmd.command)}\nargs = [${[...cmd.args, "--read-only", "-C", path.resolve(root)].map(quote).join(", ")}]`;
+  return `[mcp_servers.cantus]\ncommand = ${quote(cmd.command)}\nargs = [${[...cmd.args, "--read-only"].map(quote).join(", ")}]`;
 }
 
 /** The two commands that install the plugin, which gives hooks and the skill besides the MCP server. */
